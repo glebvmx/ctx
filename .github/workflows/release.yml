@@ -1,0 +1,47 @@
+name: Verify release snapshot
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'glebvmx/ctx' && github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: [self-hosted, linux, x64, ctx-release]
+    timeout-minutes: 25
+    steps:
+      - name: Fetch the published tag anonymously
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git -c credential.helper= clone --branch "$GITHUB_REF_NAME" --single-branch \
+            https://github.com/glebvmx/ctx.git "$RUNNER_TEMP/ctx"
+          test "$(git -C "$RUNNER_TEMP/ctx" rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build and install the wheel
+        shell: bash
+        working-directory: ${{ runner.temp }}/ctx
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip wheel --no-deps --wheel-dir dist .
+          wheels=(dist/*.whl)
+          "$RUNNER_TEMP/venv/bin/python" -m pip install "${wheels[0]}[server,test]"
+          "$RUNNER_TEMP/venv/bin/python" -m pip check
+      - name: Run tests and the HTTP quick start
+        shell: bash
+        working-directory: ${{ runner.temp }}/ctx
+        run: |
+          set -euo pipefail
+          pg="$(pg_config --bindir)"
+          data="$(mktemp -d "$RUNNER_TEMP/pg.XXXXXX")"
+          "$pg/initdb" --auth=trust --no-locale --encoding=UTF8 -D "$data"
+          "$pg/pg_ctl" -D "$data" -l "$data/log" -o "-h 127.0.0.1 -p 55432 -k $data" -w start
+          trap '"$pg/pg_ctl" -D "$data" -m fast -w stop; rm -rf -- "$data"' EXIT
+          "$pg/createdb" -h 127.0.0.1 -p 55432 ctx_test
+          "$pg/createdb" -h 127.0.0.1 -p 55432 ctx_demo
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          export CTX_INSTALLED_BIN="$RUNNER_TEMP/venv/bin/ctx"
+          KS_PG_DSN="postgresql://127.0.0.1:55432/ctx_test" python -m pytest -q
+          KS_PG_DSN="postgresql://127.0.0.1:55432/ctx_demo" python examples/quickstart.py

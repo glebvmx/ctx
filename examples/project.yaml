@@ -1,0 +1,21 @@
+schema_version: 1
+workspace: example
+source:
+  project: sample-org/retry-guide
+  path: examples/project.yaml
+milestones:
+  - id: DEMO
+    title: Document retries
+    goal: Record the retry policy
+    position: 0
+tasks:
+  - id: DEMO-1
+    title: Document the backoff
+    description: Add a reproducible retry example.
+    acceptance:
+      - The example shows the wait time.
+    priority: 0
+    milestone: DEMO
+    depends_on: []
+    repositories:
+      - sample-org/retry-guide
