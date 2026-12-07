@@ -5,6 +5,9 @@ with a FastAPI HTTP API, a CLI, a read-only Web Dashboard and a PostgreSQL
 database. An agent can recover a project's tasks and operational context and
 retrieve line-level citations from a pinned Git corpus in a new session.
 
+[Infrastructure and operations](operations.md) describes the runtime topology,
+release isolation, operational signals and a real delivery incident.
+
 ## From source commit to citation
 
 1. An import names each Git repository and exact commit SHA. The corpus ID comes

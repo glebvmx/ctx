@@ -13,6 +13,7 @@ context across sessions, projects and workflows.
 ## Documentation
 
 - [Architecture and retrieval](docs/architecture.md) covers corpus imports, task state, workspaces and citations.
+- [Infrastructure and operations](docs/operations.md) shows the runtime and release architecture, runner isolation, readiness and an incident walkthrough.
 - [PostgreSQL storage and indexes](docs/postgresql.md) describes the schema, GIN full-text index, exact lookup indexes and an example query plan.
 - [Test and release methodology](docs/test-methodology.md) explains the test suites, recorded showcase and published CI evidence.
 
