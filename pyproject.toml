@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ctx-engineering"
+description = "Project context and search across pinned Git sources"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dynamic = ["version"]
+dependencies = [
+    "psycopg[binary]==3.2.13",
+    "PyYAML==6.0.2",
+]
+[project.optional-dependencies]
+server = [
+    "fastapi==0.115.6",
+    "uvicorn==0.32.1",
+    "pydantic==2.10.6",
+    "starlette==0.41.3",
+    "httpx==0.28.1",
+]
+test = [
+    "pytest==8.4.2",
+]
+
+[project.scripts]
+ctx = "ks.ctx_cli:main"
+ks = "ks.cli:main"
+
+[tool.setuptools]
+packages = ["ks"]
+
+[tool.setuptools.package-data]
+ks = ["dashboard_assets/*.css", "dashboard_assets/*.js"]
+
+[tool.setuptools.dynamic]
+version = { attr = "ks.CLIENT_VERSION" }
