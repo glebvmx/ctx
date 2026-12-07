@@ -1,0 +1,930 @@
+from __future__ import annotations
+
+import json
+from typing import Any, Optional
+
+import psycopg
+from psycopg.errors import UniqueViolation
+from psycopg.rows import dict_row
+from psycopg.types.json import Json
+
+from ks.http_observability import phase
+from ks.context_model import (
+    empty_context_body,
+    normalize_context_body,
+    require_environment,
+)
+from ks.errors import KsError
+from ks import RETRIEVAL_VERSION
+from ks.fts import fts_search
+from ks.text import (
+    citation_str,
+    content_hash,
+    require_sha,
+    safe_git_path,
+    slice_lines,
+    split_source_lines,
+)
+
+_UNSPECIFIED = object()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS corpora (
+    corpus_id TEXT PRIMARY KEY,
+    manifest_json JSONB NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('candidate','active','retired')),
+    gates TEXT NOT NULL CHECK (gates IN ('not_run','passed','failed'))
+);
+CREATE TABLE IF NOT EXISTS pointer (
+    id INT PRIMARY KEY CHECK (id = 1),
+    active_corpus_id TEXT REFERENCES corpora(corpus_id),
+    previous_corpus_id TEXT REFERENCES corpora(corpus_id)
+);
+INSERT INTO pointer(id, active_corpus_id, previous_corpus_id)
+VALUES (1, NULL, NULL)
+ON CONFLICT (id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS blobs (
+    corpus_id TEXT NOT NULL REFERENCES corpora(corpus_id),
+    repository TEXT NOT NULL,
+    commit_sha TEXT NOT NULL,
+    path TEXT NOT NULL,
+    text TEXT NOT NULL,
+    line_count INT NOT NULL,
+    PRIMARY KEY (corpus_id, repository, commit_sha, path)
+);
+CREATE TABLE IF NOT EXISTS chunks (
+    corpus_id TEXT NOT NULL REFERENCES corpora(corpus_id),
+    repository TEXT NOT NULL,
+    commit_sha TEXT NOT NULL,
+    path TEXT NOT NULL,
+    start_line INT NOT NULL,
+    end_line INT NOT NULL,
+    symbol TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    parser TEXT NOT NULL,
+    PRIMARY KEY (corpus_id, repository, commit_sha, path, start_line, end_line)
+);
+CREATE INDEX IF NOT EXISTS chunks_symbol_idx
+    ON chunks (corpus_id, symbol);
+CREATE INDEX IF NOT EXISTS chunks_path_idx
+    ON chunks (corpus_id, path);
+"""
+
+
+class Store:
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        statement_timeout_ms: int | None = None,
+        connect_timeout_s: int | None = None,
+        managed_identity: tuple[str, str] | None = None,
+    ) -> None:
+        self.dsn = dsn
+        self.statement_timeout_ms = statement_timeout_ms
+        self.connect_timeout_s = connect_timeout_s
+        self.managed_identity = managed_identity
+
+    def connect(self) -> psycopg.Connection:
+        kwargs: dict[str, Any] = {"row_factory": dict_row}
+        if self.connect_timeout_s is not None:
+            kwargs["connect_timeout"] = int(self.connect_timeout_s)
+        with phase("db_connect"):
+            conn = psycopg.connect(self.dsn, **kwargs)
+        if self.managed_identity is not None:
+            try:
+                row = conn.execute(
+                    """SELECT current_database() AS db, current_user AS role,
+                              NOT pg_is_in_recovery() AS writer,
+                              inet_server_addr() IS NOT NULL AS remote,
+                              ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()"""
+                ).fetchone()
+                if (not row or (row["db"], row["role"]) != self.managed_identity
+                        or not all(row[key] for key in ("writer", "remote", "ssl"))):
+                    raise psycopg.OperationalError("managed PostgreSQL identity mismatch")
+            except Exception:
+                conn.close()
+                raise
+        conn.execute("SET search_path TO public")
+        if self.statement_timeout_ms is not None:
+            ms = str(int(self.statement_timeout_ms))
+            conn.execute("SELECT set_config('application_name', 'ks-http', false)")
+            conn.execute("SELECT set_config('statement_timeout', %s, false)", (ms,))
+            conn.execute(
+                "SELECT set_config('idle_in_transaction_session_timeout', %s, false)",
+                (ms,),
+            )
+        return conn
+
+    def init(self) -> None:
+        with self.connect() as conn:
+            conn.execute(SCHEMA)
+            has = conn.execute(
+                """
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='chunks'
+                  AND column_name='body_tsv'
+                """
+            ).fetchone()
+            if has is None:
+                conn.execute(
+                    """
+                    ALTER TABLE chunks
+                    ADD COLUMN body_tsv tsvector
+                    GENERATED ALWAYS AS (to_tsvector('simple', coalesce(body,''))) STORED
+                    """
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS chunks_fts_gin ON chunks USING GIN (body_tsv)"
+            )
+            if self._has_workspace_schema(conn):
+                conn.execute("DROP INDEX IF EXISTS corpora_one_active")
+                conn.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS corpora_one_active_per_workspace
+                    ON corpora (workspace_id) WHERE status = 'active'
+                    """
+                )
+            else:
+                conn.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS corpora_one_active
+                    ON corpora (status) WHERE status = 'active'
+                    """
+                )
+            conn.commit()
+
+    def _has_workspace_schema(self, conn: psycopg.Connection) -> bool:
+        row = conn.execute(
+            """
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema='public' AND table_name='workspace_pointer'
+            """
+        ).fetchone()
+        return row is not None
+
+    def _column_exists(self, conn: psycopg.Connection, table: str, column: str) -> bool:
+        row = conn.execute(
+            """
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema='public' AND table_name=%s AND column_name=%s
+            """,
+            (table, column),
+        ).fetchone()
+        return row is not None
+
+    def migrate_workspaces(self, *, source_workspace: str = "example",
+                           additional_workspaces: tuple[str, ...] = ()) -> dict[str, Any]:
+        """Compatible pointer split. Does not rewrite blobs or corpus_id.
+
+        Idempotent on an isolated database.
+        """
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    workspace_id TEXT PRIMARY KEY
+                )
+                """
+            )
+            if not self._column_exists(conn, "corpora", "workspace_id"):
+                conn.execute("ALTER TABLE corpora ADD COLUMN workspace_id TEXT")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workspace_pointer (
+                    workspace_id TEXT PRIMARY KEY REFERENCES workspaces(workspace_id),
+                    active_corpus_id TEXT REFERENCES corpora(corpus_id),
+                    previous_corpus_id TEXT REFERENCES corpora(corpus_id)
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO workspaces(workspace_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                (source_workspace,),
+            )
+            conn.execute(
+                """
+                UPDATE corpora SET workspace_id=%s
+                WHERE workspace_id IS NULL
+                """,
+                (source_workspace,),
+            )
+            conn.execute(
+                "ALTER TABLE corpora ALTER COLUMN workspace_id SET NOT NULL"
+            )
+            ptr = conn.execute(
+                "SELECT active_corpus_id, previous_corpus_id FROM pointer WHERE id=1"
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO workspace_pointer(
+                    workspace_id, active_corpus_id, previous_corpus_id
+                ) VALUES (%s, %s, %s)
+                ON CONFLICT (workspace_id) DO NOTHING
+                """,
+                (
+                    source_workspace,
+                    ptr["active_corpus_id"] if ptr else None,
+                    ptr["previous_corpus_id"] if ptr else None,
+                ),
+            )
+            for workspace in additional_workspaces:
+                conn.execute(
+                    "INSERT INTO workspaces(workspace_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                    (workspace,),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO workspace_pointer(workspace_id, active_corpus_id, previous_corpus_id)
+                    VALUES (%s, NULL, NULL) ON CONFLICT (workspace_id) DO NOTHING
+                    """,
+                    (workspace,),
+                )
+            conn.execute("DROP INDEX IF EXISTS corpora_one_active")
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS corpora_one_active_per_workspace
+                ON corpora (workspace_id) WHERE status = 'active'
+                """
+            )
+            if not self._column_exists(conn, "workspaces", "contour"):
+                conn.execute(
+                    "ALTER TABLE workspaces ADD COLUMN contour TEXT NOT NULL DEFAULT 'lab'"
+                )
+            conn.commit()
+        return {"ok": True, "source_workspace": source_workspace, "applied": True}
+
+    def migrate_operational_context(self) -> dict[str, Any]:
+        """Additive context tables. Does not touch corpora/pointer/chunks."""
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            if not self._has_workspace_schema(conn):
+                raise KsError("unbound_workspace", "migrate_workspaces required first")
+            if not self._column_exists(conn, "workspaces", "contour"):
+                conn.execute(
+                    "ALTER TABLE workspaces ADD COLUMN contour TEXT NOT NULL DEFAULT 'lab'"
+                )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS operational_context_current (
+                    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+                    environment TEXT NOT NULL,
+                    revision BIGINT NOT NULL,
+                    body JSONB NOT NULL,
+                    author TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    PRIMARY KEY (workspace_id, environment),
+                    CHECK (environment IN ('prod','stage','dev')),
+                    CHECK (revision >= 1)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS operational_context_revision (
+                    workspace_id TEXT NOT NULL,
+                    environment TEXT NOT NULL,
+                    revision BIGINT NOT NULL,
+                    body JSONB NOT NULL,
+                    author TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL,
+                    evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    PRIMARY KEY (workspace_id, environment, revision),
+                    CHECK (environment IN ('prod','stage','dev')),
+                    CHECK (revision >= 1)
+                )
+                """
+            )
+            conn.commit()
+        return {"ok": True, "applied": True}
+
+    def resolve_active_for_workspace(self, workspace_id: str) -> dict[str, Any]:
+        with self.connect() as conn:
+            if not self._has_workspace_schema(conn):
+                raise KsError(
+                    "unbound_workspace",
+                    "workspace schema not migrated; global pointer is not isolation",
+                )
+            row = conn.execute(
+                """
+                SELECT active_corpus_id, previous_corpus_id
+                FROM workspace_pointer WHERE workspace_id=%s
+                """,
+                (workspace_id,),
+            ).fetchone()
+        if row is None:
+            raise KsError("workspace_forbidden", workspace_id)
+        if not row.get("active_corpus_id"):
+            raise KsError("no_active")
+        return {
+            "ok": True,
+            "corpus_id": row["active_corpus_id"],
+            "previous_corpus_id": row.get("previous_corpus_id"),
+        }
+
+    def require_corpus_in_workspace(self, corpus_id: str, workspace_id: str) -> None:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        with self.connect() as conn:
+            if not self._column_exists(conn, "corpora", "workspace_id"):
+                raise KsError(
+                    "unbound_workspace",
+                    "workspace schema not migrated; global pointer is not isolation",
+                )
+            row = conn.execute(
+                "SELECT workspace_id FROM corpora WHERE corpus_id=%s",
+                (corpus_id,),
+            ).fetchone()
+        if row is None:
+            raise KsError("unknown_corpus", corpus_id)
+        if row["workspace_id"] != workspace_id:
+            raise KsError("corpus_not_in_workspace", corpus_id)
+
+    def _sync_workspace_pointer(
+        self,
+        conn: psycopg.Connection,
+        *,
+        workspace_id: str | None,
+        active: str,
+        previous: str | None,
+    ) -> None:
+        if not workspace_id or not self._has_workspace_schema(conn):
+            return
+        conn.execute(
+            "SELECT workspace_id FROM workspace_pointer WHERE workspace_id=%s FOR UPDATE",
+            (workspace_id,),
+        )
+        conn.execute(
+            """
+            UPDATE workspace_pointer
+            SET active_corpus_id=%s, previous_corpus_id=%s
+            WHERE workspace_id=%s
+            """,
+            (active, previous, workspace_id),
+        )
+
+    def get_corpus(self, corpus_id: str) -> dict[str, Any]:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT corpus_id, manifest_json, status, gates FROM corpora WHERE corpus_id=%s",
+                (corpus_id,),
+            ).fetchone()
+        if row is None:
+            raise KsError("unknown_corpus", corpus_id)
+        prev = self._pointer()
+        return {
+            "ok": True,
+            "corpus_id": row["corpus_id"],
+            "status": row["status"],
+            "gates": row["gates"],
+            "previous_corpus_id": prev.get("previous_corpus_id")
+            if prev.get("active_corpus_id") == corpus_id
+            else None,
+            "manifest": row["manifest_json"],
+        }
+
+    def source_inventory(self, corpus_id: str, workspace: str, repository: str | None = None) -> dict[str, Any]:
+        self.require_corpus_in_workspace(corpus_id, workspace)
+        manifest = self.get_corpus(corpus_id)["manifest"]
+        with self.connect() as conn:
+            counts = conn.execute(
+                "SELECT repository, count(*) AS files FROM blobs WHERE corpus_id=%s GROUP BY repository",
+                (corpus_id,),
+            ).fetchall()
+            symbols = conn.execute(
+                "SELECT 1 FROM chunks WHERE corpus_id=%s AND symbol > '' LIMIT 1", (corpus_id,),
+            ).fetchone()
+        file_counts = {row["repository"]: row["files"] for row in counts}
+        sources = []
+        for source in manifest["sources"]:
+            if repository is None or repository == source["repository"]:
+                entry = {key: source[key] for key in ("repository", "commit_sha", "kind", "include_paths")
+                         if key in source}
+                entry["indexed_files"] = file_counts.get(source["repository"], 0)
+                sources.append(entry)
+        if repository is not None and not sources:
+            raise KsError("source_not_in_manifest", repository)
+        return {"ok": True, "workspace": workspace, "corpus_id": corpus_id, "sources": sources,
+                "search_modes": {"fts": True, "path": True, "symbol": bool(symbols)}}
+
+    def _pointer(self) -> dict[str, Optional[str]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT active_corpus_id, previous_corpus_id FROM pointer WHERE id=1"
+            ).fetchone()
+        if row is None:
+            return {"active_corpus_id": None, "previous_corpus_id": None}
+        return dict(row)
+
+    def resolve_active(self) -> dict[str, Any]:
+        p = self._pointer()
+        if not p.get("active_corpus_id"):
+            raise KsError("no_active")
+        return {
+            "ok": True,
+            "corpus_id": p["active_corpus_id"],
+            "previous_corpus_id": p.get("previous_corpus_id"),
+        }
+
+    def get_fragment(
+        self,
+        *,
+        corpus_id: str,
+        repository: str,
+        commit_sha: str,
+        path: str,
+        start_line: int,
+        end_line: int,
+    ) -> dict[str, Any]:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        if not repository:
+            raise KsError("invalid_request", "repository required")
+        commit_sha = require_sha(commit_sha)
+        path = safe_git_path(path)
+        with self.connect() as conn:
+            corp = conn.execute(
+                "SELECT manifest_json FROM corpora WHERE corpus_id=%s", (corpus_id,)
+            ).fetchone()
+            if corp is None:
+                raise KsError("unknown_corpus", corpus_id)
+            sources = {
+                (s["repository"], s["commit_sha"])
+                for s in corp["manifest_json"]["sources"]
+            }
+            if (repository, commit_sha) not in sources:
+                raise KsError("source_not_in_manifest")
+            blob = conn.execute(
+                """
+                SELECT text, line_count FROM blobs
+                WHERE corpus_id=%s AND repository=%s AND commit_sha=%s AND path=%s
+                """,
+                (corpus_id, repository, commit_sha, path),
+            ).fetchone()
+        if blob is None:
+            raise KsError("unsupported_blob", "path not a stored text blob")
+        lines = split_source_lines(blob["text"])
+        body = slice_lines(lines, start_line, end_line)
+        digest = content_hash(body)
+        return {
+            "ok": True,
+            "corpus_id": corpus_id,
+            "repository": repository,
+            "commit_sha": commit_sha,
+            "path": path,
+            "start_line": start_line,
+            "end_line": end_line,
+            "body": body,
+            "content_hash": digest,
+            "citation": citation_str(
+                repository, path, start_line, end_line, commit_sha
+            ),
+        }
+
+    def search(
+        self,
+        *,
+        corpus_id: str,
+        mode: str,
+        limit: int,
+        q: str = "",
+        symbol: str = "",
+        path: str = "",
+    ) -> dict[str, Any]:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise KsError("invalid_request", "limit must be a positive integer")
+        if mode not in ("fts", "symbol", "path"):
+            raise KsError("invalid_request", "mode")
+        self.get_corpus(corpus_id)
+        query_echo: dict[str, Any] = {"mode": mode, "limit": limit}
+        rows: list[Any]
+        if mode == "fts":
+            if not (q or "").strip():
+                raise KsError("invalid_request", "q required")
+            query_echo["q"] = q
+            with self.connect() as conn:
+                rows = fts_search(conn, corpus_id=corpus_id, q=q, limit=limit)
+        elif mode == "symbol":
+            if not symbol:
+                raise KsError("invalid_request", "symbol required")
+            query_echo["symbol"] = symbol
+            sql = """
+                SELECT corpus_id, repository, commit_sha, path, start_line, end_line,
+                       symbol, content_hash, 1.0::float AS score
+                FROM chunks
+                WHERE corpus_id=%s AND symbol=%s
+                ORDER BY score DESC, repository ASC, path ASC, start_line ASC, end_line ASC
+                LIMIT %s
+            """
+            params = (corpus_id, symbol, limit)
+            with self.connect() as conn:
+                rows = conn.execute(sql, params).fetchall()
+        else:
+            if not path:
+                raise KsError("invalid_request", "path required")
+            path = safe_git_path(path)
+            query_echo["path"] = path
+            sql = """
+                SELECT corpus_id, repository, commit_sha, path, start_line, end_line,
+                       symbol, content_hash, 1.0::float AS score
+                FROM chunks
+                WHERE corpus_id=%s AND path=%s
+                ORDER BY score DESC, repository ASC, path ASC, start_line ASC, end_line ASC
+                LIMIT %s
+            """
+            params = (corpus_id, path, limit)
+            with self.connect() as conn:
+                rows = conn.execute(sql, params).fetchall()
+        hits = []
+        for i, row in enumerate(rows, start=1):
+            hits.append(
+                {
+                    "rank": i,
+                    "score": float(row["score"]) if row["score"] is not None else 0.0,
+                    "corpus_id": row["corpus_id"],
+                    "repository": row["repository"],
+                    "commit_sha": row["commit_sha"],
+                    "path": row["path"],
+                    "start_line": row["start_line"],
+                    "end_line": row["end_line"],
+                    "symbol": row["symbol"],
+                    "content_hash": row["content_hash"],
+                    "citation": citation_str(
+                        row["repository"],
+                        row["path"],
+                        row["start_line"],
+                        row["end_line"],
+                        row["commit_sha"],
+                    ),
+                }
+            )
+        return {
+            "ok": True,
+            "corpus_id": corpus_id,
+            "retrieval_version": RETRIEVAL_VERSION,
+            "query": query_echo,
+            "hits": hits,
+        }
+
+    def set_gates(self, corpus_id: str, *, passed: bool) -> dict[str, Any]:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        gates = "passed" if passed else "failed"
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT corpus_id, status, gates FROM corpora
+                WHERE corpus_id=%s FOR UPDATE
+                """,
+                (corpus_id,),
+            ).fetchone()
+            if row is None:
+                raise KsError("unknown_corpus", corpus_id)
+            if row["status"] != "candidate":
+                raise KsError("invalid_request", "gates only on candidate")
+            conn.execute(
+                "UPDATE corpora SET gates=%s WHERE corpus_id=%s",
+                (gates, corpus_id),
+            )
+        return self.get_corpus(corpus_id)
+
+    def promote(self, corpus_id: str, *, expected_active: Any = _UNSPECIFIED) -> dict[str, Any]:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        with self.connect() as conn:
+            try:
+                ptr = conn.execute(
+                    """
+                    SELECT active_corpus_id, previous_corpus_id
+                    FROM pointer WHERE id=1 FOR UPDATE
+                    """
+                ).fetchone()
+                cols = "corpus_id, status, gates"
+                if self._column_exists(conn, "corpora", "workspace_id"):
+                    cols += ", workspace_id"
+                row = conn.execute(
+                    f"""
+                    SELECT {cols} FROM corpora
+                    WHERE corpus_id=%s FOR UPDATE
+                    """,
+                    (corpus_id,),
+                ).fetchone()
+                if row is None:
+                    raise KsError("unknown_corpus", corpus_id)
+                if row["status"] != "candidate" or row["gates"] != "passed":
+                    raise KsError(
+                        "promote_rejected",
+                        f"status={row['status']} gates={row['gates']}",
+                    )
+                ws = row.get("workspace_id")
+                if ws and self._has_workspace_schema(conn):
+                    wptr = conn.execute(
+                        """
+                        SELECT active_corpus_id FROM workspace_pointer
+                        WHERE workspace_id=%s FOR UPDATE
+                        """,
+                        (ws,),
+                    ).fetchone()
+                    old = wptr["active_corpus_id"] if wptr else None
+                else:
+                    old = ptr["active_corpus_id"] if ptr else None
+                if expected_active is not _UNSPECIFIED and old != expected_active:
+                    raise KsError("promote_rejected", "active pointer drift")
+                if old:
+                    conn.execute(
+                        "UPDATE corpora SET status='retired' WHERE corpus_id=%s",
+                        (old,),
+                    )
+                conn.execute(
+                    "UPDATE corpora SET status='active' WHERE corpus_id=%s",
+                    (corpus_id,),
+                )
+                if not ws or ws == "example":
+                    conn.execute(
+                        """
+                        UPDATE pointer SET active_corpus_id=%s, previous_corpus_id=%s
+                        WHERE id=1
+                        """,
+                        (corpus_id, old),
+                    )
+                self._sync_workspace_pointer(
+                    conn,
+                    workspace_id=ws,
+                    active=corpus_id,
+                    previous=old,
+                )
+            except UniqueViolation as exc:
+                raise KsError("promote_rejected", "concurrent active") from exc
+        return self.resolve_active()
+
+    def rollback(self, corpus_id: str, *, expected_active: Any = _UNSPECIFIED) -> dict[str, Any]:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        with self.connect() as conn:
+            try:
+                ptr = conn.execute(
+                    """
+                    SELECT active_corpus_id, previous_corpus_id
+                    FROM pointer WHERE id=1 FOR UPDATE
+                    """
+                ).fetchone()
+                cols = "corpus_id, status, gates"
+                if self._column_exists(conn, "corpora", "workspace_id"):
+                    cols += ", workspace_id"
+                row = conn.execute(
+                    f"""
+                    SELECT {cols} FROM corpora
+                    WHERE corpus_id=%s FOR UPDATE
+                    """,
+                    (corpus_id,),
+                ).fetchone()
+                if row is None:
+                    raise KsError("unknown_corpus", corpus_id)
+                ws = row.get("workspace_id")
+                if ws and self._has_workspace_schema(conn):
+                    wptr = conn.execute(
+                        """
+                        SELECT active_corpus_id FROM workspace_pointer
+                        WHERE workspace_id=%s FOR UPDATE
+                        """,
+                        (ws,),
+                    ).fetchone()
+                    current = wptr["active_corpus_id"] if wptr else None
+                else:
+                    current = ptr["active_corpus_id"] if ptr else None
+                if expected_active is not _UNSPECIFIED and current != expected_active:
+                    raise KsError("rollback_rejected", "active pointer drift")
+                if (
+                    not current
+                    or row["status"] != "retired"
+                    or row["gates"] != "passed"
+                    or corpus_id == current
+                ):
+                    raise KsError(
+                        "rollback_rejected",
+                        f"status={row['status']} gates={row['gates']}",
+                    )
+                conn.execute(
+                    "UPDATE corpora SET status='retired' WHERE corpus_id=%s",
+                    (current,),
+                )
+                conn.execute(
+                    "UPDATE corpora SET status='active' WHERE corpus_id=%s",
+                    (corpus_id,),
+                )
+                if not ws or ws == "example":
+                    conn.execute(
+                        """
+                        UPDATE pointer SET active_corpus_id=%s, previous_corpus_id=%s
+                        WHERE id=1
+                        """,
+                        (corpus_id, current),
+                    )
+                self._sync_workspace_pointer(
+                    conn,
+                    workspace_id=ws,
+                    active=corpus_id,
+                    previous=current,
+                )
+            except UniqueViolation as exc:
+                raise KsError("rollback_rejected", "concurrent active") from exc
+        return self.resolve_active()
+
+    def list_chunks(self, corpus_id: str) -> list[dict[str, Any]]:
+        if not corpus_id or corpus_id == "active":
+            raise KsError("corpus_id_required")
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT corpus_id, repository, commit_sha, path, start_line, end_line,
+                       symbol, body, content_hash, parser
+                FROM chunks WHERE corpus_id=%s
+                ORDER BY repository, path, start_line
+                """,
+                (corpus_id,),
+            ).fetchall()
+        if not rows:
+            # distinguish empty complete corpus vs unknown
+            self.get_corpus(corpus_id)
+        return [dict(r) for r in rows]
+
+    def get_operational_context(
+        self, workspace_id: str, environment: str
+    ) -> dict[str, Any]:
+        require_environment(environment)
+        with self.connect() as conn:
+            ws = conn.execute(
+                "SELECT workspace_id, contour FROM workspaces WHERE workspace_id=%s",
+                (workspace_id,),
+            ).fetchone()
+            if not ws:
+                raise KsError("not_found", "workspace")
+            row = conn.execute(
+                """
+                SELECT workspace_id, environment, revision, body, author,
+                       updated_at, evidence
+                FROM operational_context_current
+                WHERE workspace_id=%s AND environment=%s
+                """,
+                (workspace_id, environment),
+            ).fetchone()
+            if not row:
+                return {
+                    "ok": True,
+                    "contour": ws["contour"],
+                    "workspace_id": workspace_id,
+                    "environment": environment,
+                    "revision": 0,
+                    "body": empty_context_body(),
+                    "author": None,
+                    "updated_at": None,
+                    "evidence": [],
+                    "empty": True,
+                }
+            return {
+                "ok": True,
+                "contour": ws["contour"],
+                "workspace_id": row["workspace_id"],
+                "environment": row["environment"],
+                "revision": int(row["revision"]),
+                "body": row["body"],
+                "author": row["author"],
+                "updated_at": row["updated_at"].isoformat()
+                if row["updated_at"] is not None
+                else None,
+                "evidence": row["evidence"] or [],
+                "empty": False,
+            }
+
+    def put_operational_context(
+        self,
+        workspace_id: str,
+        environment: str,
+        *,
+        body: Any,
+        author: str,
+        expected_revision: int,
+        evidence: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        require_environment(environment)
+        if expected_revision < 0:
+            raise KsError("invalid_request", "expected_revision")
+        if not author or len(author) > 128:
+            raise KsError("invalid_request", "author")
+        norm = normalize_context_body(body)
+        ev = evidence or []
+        if not isinstance(ev, list) or len(ev) > 32:
+            raise KsError("invalid_request", "evidence")
+        ev_norm = [str(x)[:512] for x in ev]
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            ws = conn.execute(
+                "SELECT workspace_id, contour FROM workspaces WHERE workspace_id=%s FOR UPDATE",
+                (workspace_id,),
+            ).fetchone()
+            if not ws:
+                raise KsError("not_found", "workspace")
+            cur = conn.execute(
+                """
+                SELECT revision FROM operational_context_current
+                WHERE workspace_id=%s AND environment=%s
+                FOR UPDATE
+                """,
+                (workspace_id, environment),
+            ).fetchone()
+            current_rev = int(cur["revision"]) if cur else 0
+            if current_rev != expected_revision:
+                conn.execute("ROLLBACK")
+                raise KsError(
+                    "context_conflict",
+                    f"expected_revision={expected_revision} current={current_rev}",
+                )
+            new_rev = current_rev + 1
+            row = conn.execute(
+                """
+                INSERT INTO operational_context_current(
+                    workspace_id, environment, revision, body, author, updated_at, evidence
+                ) VALUES (%s, %s, %s, %s, %s, now(), %s)
+                ON CONFLICT (workspace_id, environment) DO UPDATE SET
+                    revision=EXCLUDED.revision,
+                    body=EXCLUDED.body,
+                    author=EXCLUDED.author,
+                    updated_at=EXCLUDED.updated_at,
+                    evidence=EXCLUDED.evidence
+                RETURNING workspace_id, environment, revision, body, author, updated_at, evidence
+                """,
+                (
+                    workspace_id,
+                    environment,
+                    new_rev,
+                    Json(norm),
+                    author,
+                    Json(ev_norm),
+                ),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO operational_context_revision(
+                    workspace_id, environment, revision, body, author, updated_at, evidence
+                ) VALUES (%s, %s, %s, %s, %s, now(), %s)
+                """,
+                (
+                    workspace_id,
+                    environment,
+                    new_rev,
+                    Json(norm),
+                    author,
+                    Json(ev_norm),
+                ),
+            )
+            conn.commit()
+        return {
+            "ok": True, "contour": ws["contour"], "empty": False,
+            **row, "revision": int(row["revision"]),
+            "updated_at": row["updated_at"].isoformat(),
+        }
+
+    def list_operational_context_revisions(
+        self,
+        workspace_id: str,
+        environment: str,
+        *,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        require_environment(environment)
+        if limit < 1 or limit > 100:
+            raise KsError("invalid_request", "limit")
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT revision, author, updated_at, evidence
+                FROM operational_context_revision
+                WHERE workspace_id=%s AND environment=%s
+                ORDER BY revision DESC
+                LIMIT %s
+                """,
+                (workspace_id, environment, limit),
+            ).fetchall()
+        return {
+            "ok": True,
+            "workspace_id": workspace_id,
+            "environment": environment,
+            "revisions": [
+                {
+                    "revision": int(r["revision"]),
+                    "author": r["author"],
+                    "updated_at": r["updated_at"].isoformat()
+                    if r["updated_at"] is not None
+                    else None,
+                    "evidence": r["evidence"] or [],
+                }
+                for r in rows
+            ],
+        }
