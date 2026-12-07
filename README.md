@@ -1,37 +1,47 @@
-# CTX
-
-**Persistent Context Infrastructure for AI Agents**
+# CTX — Persistent Context Infrastructure for AI Agents
 
 Self-hosted context, knowledge and project state across agent sessions.
 
 CTX provides AI agents with persistent, structured and retrievable engineering
 context across sessions, projects and workflows.
 
+[Live demo](https://glebvmx.github.io/ctx/) ·
+[Documentation](https://glebvmx.github.io/ctx/docs/) ·
+[Release quality](https://glebvmx.github.io/ctx/quality/) ·
+[Latest release](https://github.com/glebvmx/ctx/releases/latest)
+
+## Documentation
+
+- [Architecture and retrieval](docs/architecture.md) covers corpus imports, task state, workspaces and citations.
+- [PostgreSQL storage and indexes](docs/postgresql.md) describes the schema, GIN full-text index, exact lookup indexes and an example query plan.
+- [Test and release methodology](docs/test-methodology.md) explains the test suites, recorded showcase and published CI evidence.
+
+## Engineering Memory in Action
+
+An agent starts a fresh session and asks why automatic retry is blocked. CTX
+recovers the project state, shows which release gate remains open, identifies
+an independent task and retrieves the supporting record from the pinned
+workspace corpus.
+
 ```mermaid
 flowchart TD
     A[AI Agents] <--> B[CTX API]
     U[Web Dashboard] <--> B
-    B --> C[Namespaces]
+    B --> C[Workspaces]
     C --> D[Project State]
     C --> E[Engineering Knowledge]
-    C --> F[RAG Retrieval]
+    C --> F[Text Retrieval]
     F --> E
 ```
 
-## Engineering Memory in Action
-
-An agent starts a fresh session and asks, “Why is automatic retry blocked?”
-CTX returns the saved blocker, the task history and a line-level citation from
-the Git snapshot pinned to the workspace. The agent can read the original
-fragment and verify its commit SHA and content hash.
-
-See the [latest release](https://github.com/glebvmx/ctx/releases/latest) for the
-runnable showcase, quick start and tests.
+Choose a tag from [Releases](https://github.com/glebvmx/ctx/releases) and
+substitute it for `v0.1.2` to try a different version.
 
 ```sh
-version=v0.1.0
+version=v0.1.2
 git clone --branch "$version" --single-branch https://github.com/glebvmx/ctx.git
 cd ctx
 ```
 
-Use a tag from [Releases](https://github.com/glebvmx/ctx/releases) to check out a different version.
+Follow the [release quick start](https://github.com/glebvmx/ctx/blob/v0.1.2/README.md#quick-start).
+The example uses a disposable PostgreSQL database and synthetic project data.
