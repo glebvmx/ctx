@@ -89,7 +89,7 @@ GitHub Release assets are durable evidence keyed by tag, public SHA, run ID and
 attempt. This lets Pages rebuild from published reports after transient CI
 artifacts expire. QA results and the website can be recovered independently of
 the source release.
-[Test and release methodology](test-methodology.md) · [Quality history](https://glebvmx.github.io/ctx/quality/)
+[CI, release and Pages](ci.md) · [Test and release methodology](test-methodology.md) · [Quality history](https://glebvmx.github.io/ctx/quality/)
 
 ## Incident walkthrough for v0.1.2
 

@@ -7,6 +7,8 @@ context across sessions, projects and workflows.
 
 [Live demo](https://glebvmx.github.io/ctx/) ·
 [Documentation](https://glebvmx.github.io/ctx/docs/) ·
+[Source](ks/) ·
+[Runnable example](examples/engineering-workflow/) ·
 [Release quality](https://glebvmx.github.io/ctx/quality/) ·
 [Latest release](https://github.com/glebvmx/ctx/releases/latest)
 
@@ -15,6 +17,7 @@ context across sessions, projects and workflows.
 - [Architecture and retrieval](docs/architecture.md) covers corpus imports, task state, workspaces and citations.
 - [Infrastructure and operations](docs/operations.md) shows the runtime and release architecture, runner isolation, readiness and an incident walkthrough.
 - [PostgreSQL storage and indexes](docs/postgresql.md) describes the schema, GIN full-text index, exact lookup indexes and an example query plan.
+- [CI, release and Pages](docs/ci.md) explains both pipelines, release isolation, artifacts and failure recovery.
 - [Test and release methodology](docs/test-methodology.md) explains the test suites, recorded showcase and published CI evidence.
 
 ## Engineering Memory in Action
@@ -35,7 +38,7 @@ flowchart TD
     F --> E
 ```
 
-Choose a tag from [Releases](https://github.com/glebvmx/ctx/releases) and
+This branch contains the public v0.1.2 source and examples. To reproduce a versioned build, choose its tag from [Releases](https://github.com/glebvmx/ctx/releases) and
 substitute it for `v0.1.2` to try a different version.
 
 ```sh
