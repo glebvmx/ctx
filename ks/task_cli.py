@@ -11,7 +11,7 @@ from ks.context_workflow import ContextWorkflow, KsUnavailable, _load_token
 def main(argv=None, *, prog=None, roadmap_only=False) -> int:
     p = argparse.ArgumentParser(prog=prog, description=__doc__)
     p.add_argument("--base", required=True)
-    p.add_argument("--workspace", required=True)
+    p.add_argument("--namespace", required=True)
     p.add_argument("--curl-config", type=Path)
     p.add_argument("--token-file", type=Path)
     if roadmap_only:
@@ -49,7 +49,7 @@ def main(argv=None, *, prog=None, roadmap_only=False) -> int:
         recovery.add_argument("--note", required=True)
         sub.add_parser("roadmap")
     args = p.parse_args(argv)
-    base = "/v1/workspaces/" + quote(args.workspace, safe="")
+    base = "/v1/namespaces/" + quote(args.namespace, safe="")
     method, body = "GET", None
     if args.command == "list":
         query = {"limit": args.limit, "offset": args.offset}
@@ -85,7 +85,7 @@ def main(argv=None, *, prog=None, roadmap_only=False) -> int:
             route = "/tasks/" if args.command == "edit" else "/roadmap/"
             method, path = ("PATCH" if args.command == "edit" else "PUT"), base + route + quote(args.id, safe="")
             body = {"expected_version": args.version, "fields": fields}
-    client = ContextWorkflow(base=args.base, workspace=args.workspace, environment="dev",
+    client = ContextWorkflow(base=args.base, namespace=args.namespace, environment="dev",
                                token=_load_token(args.token_file, args.curl_config), retries=1)
     try:
         status, out = client._request(method, path, body)

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from typing import Any, Optional
 
 import psycopg
+from psycopg import sql
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
@@ -27,6 +29,19 @@ from ks.text import (
 )
 
 _UNSPECIFIED = object()
+
+_NAMESPACE_TABLE_RENAMES = {
+    "workspaces": "namespaces",
+    "workspace_pointer": "namespace_pointer",
+    "workspace_tasks": "namespace_tasks",
+    "workspace_plan_state": "namespace_plan_state",
+    "workspace_plan_bindings": "namespace_plan_bindings",
+    "workspace_plan_imports": "namespace_plan_imports",
+}
+_NAMESPACE_TABLES = frozenset(_NAMESPACE_TABLE_RENAMES.values()) | {
+    "corpora", "operational_context_current", "operational_context_revision",
+    "task_milestones", "task_events",
+}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS corpora (
@@ -119,6 +134,8 @@ class Store:
 
     def init(self) -> None:
         with self.connect() as conn:
+            if self._column_exists(conn, "corpora", "workspace_id"):
+                raise KsError("invalid_request", "run the namespace schema migration before initialization")
             conn.execute(SCHEMA)
             has = conn.execute(
                 """
@@ -138,12 +155,12 @@ class Store:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS chunks_fts_gin ON chunks USING GIN (body_tsv)"
             )
-            if self._has_workspace_schema(conn):
+            if self._has_namespace_schema(conn):
                 conn.execute("DROP INDEX IF EXISTS corpora_one_active")
                 conn.execute(
                     """
-                    CREATE UNIQUE INDEX IF NOT EXISTS corpora_one_active_per_workspace
-                    ON corpora (workspace_id) WHERE status = 'active'
+                    CREATE UNIQUE INDEX IF NOT EXISTS corpora_one_active_per_namespace
+                    ON corpora (namespace_id) WHERE status = 'active'
                     """
                 )
             else:
@@ -155,11 +172,11 @@ class Store:
                 )
             conn.commit()
 
-    def _has_workspace_schema(self, conn: psycopg.Connection) -> bool:
+    def _has_namespace_schema(self, conn: psycopg.Connection) -> bool:
         row = conn.execute(
             """
             SELECT 1 FROM information_schema.tables
-            WHERE table_schema='public' AND table_name='workspace_pointer'
+            WHERE table_schema='public' AND table_name='namespace_pointer'
             """
         ).fetchone()
         return row is not None
@@ -174,109 +191,147 @@ class Store:
         ).fetchone()
         return row is not None
 
-    def migrate_workspaces(self, *, source_workspace: str = "example",
-                           additional_workspaces: tuple[str, ...] = ()) -> dict[str, Any]:
+    def _rename_namespace_schema(self, conn: psycopg.Connection) -> None:
+        columns = conn.execute(
+            """SELECT table_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND column_name = 'workspace_id'"""
+        ).fetchall()
+        old_tables = {row["table_name"] for row in columns}
+        if not old_tables:
+            return
+        new_tables = {_NAMESPACE_TABLE_RENAMES.get(table, table) for table in old_tables}
+        if not {"workspaces", "workspace_pointer", "corpora"} <= old_tables or not new_tables <= _NAMESPACE_TABLES:
+            raise KsError("invalid_request", "unrecognized legacy namespace schema")
+        for old, new in _NAMESPACE_TABLE_RENAMES.items():
+            if conn.execute("SELECT to_regclass(%s) AS name", (new,)).fetchone()["name"]:
+                raise KsError("invalid_request", "mixed legacy and namespace schema")
+            if old in old_tables:
+                conn.execute(sql.SQL("ALTER TABLE {} RENAME TO {}").format(sql.Identifier(old), sql.Identifier(new)))
+        for table in sorted(new_tables):
+            relation = sql.Identifier(table)
+            conn.execute(sql.SQL("ALTER TABLE {} RENAME COLUMN workspace_id TO namespace_id").format(relation))
+            constraints = conn.execute(
+                """SELECT conname FROM pg_constraint
+                WHERE conrelid = %s::regclass AND strpos(conname, 'workspace') > 0""",
+                (table,),
+            ).fetchall()
+            for row in constraints:
+                name = row["conname"]
+                conn.execute(sql.SQL("ALTER TABLE {} RENAME CONSTRAINT {} TO {}").format(
+                    relation, sql.Identifier(name), sql.Identifier(name.replace("workspace", "namespace"))
+                ))
+        conn.execute("ALTER INDEX IF EXISTS corpora_one_active_per_workspace RENAME TO corpora_one_active_per_namespace")
+        if "namespace_plan_imports" in new_tables:
+            conn.execute(
+                """UPDATE namespace_plan_imports
+                SET receipt = (receipt - 'workspace') || jsonb_build_object('namespace', receipt->'workspace')
+                WHERE receipt ? 'workspace' AND NOT receipt ? 'namespace'"""
+            )
+
+    def migrate_namespaces(self, *, source_namespace: str = "example",
+                           additional_namespaces: tuple[str, ...] = (),
+                           connection: psycopg.Connection | None = None) -> dict[str, Any]:
         """Compatible pointer split. Does not rewrite blobs or corpus_id.
 
         Idempotent on an isolated database.
         """
-        with self.connect() as conn:
-            conn.execute("BEGIN")
+        with (nullcontext(connection) if connection is not None else self.connect()) as conn:
+            conn.execute("SET LOCAL lock_timeout = '3s'")
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext('ctx:namespace-schema'))")
+            self._rename_namespace_schema(conn)
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS workspaces (
-                    workspace_id TEXT PRIMARY KEY
+                CREATE TABLE IF NOT EXISTS namespaces (
+                    namespace_id TEXT PRIMARY KEY
                 )
                 """
             )
-            if not self._column_exists(conn, "corpora", "workspace_id"):
-                conn.execute("ALTER TABLE corpora ADD COLUMN workspace_id TEXT")
+            if not self._column_exists(conn, "corpora", "namespace_id"):
+                conn.execute("ALTER TABLE corpora ADD COLUMN namespace_id TEXT")
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS workspace_pointer (
-                    workspace_id TEXT PRIMARY KEY REFERENCES workspaces(workspace_id),
+                CREATE TABLE IF NOT EXISTS namespace_pointer (
+                    namespace_id TEXT PRIMARY KEY REFERENCES namespaces(namespace_id),
                     active_corpus_id TEXT REFERENCES corpora(corpus_id),
                     previous_corpus_id TEXT REFERENCES corpora(corpus_id)
                 )
                 """
             )
             conn.execute(
-                "INSERT INTO workspaces(workspace_id) VALUES (%s) ON CONFLICT DO NOTHING",
-                (source_workspace,),
+                "INSERT INTO namespaces(namespace_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                (source_namespace,),
             )
             conn.execute(
                 """
-                UPDATE corpora SET workspace_id=%s
-                WHERE workspace_id IS NULL
+                UPDATE corpora SET namespace_id=%s
+                WHERE namespace_id IS NULL
                 """,
-                (source_workspace,),
+                (source_namespace,),
             )
             conn.execute(
-                "ALTER TABLE corpora ALTER COLUMN workspace_id SET NOT NULL"
+                "ALTER TABLE corpora ALTER COLUMN namespace_id SET NOT NULL"
             )
             ptr = conn.execute(
                 "SELECT active_corpus_id, previous_corpus_id FROM pointer WHERE id=1"
             ).fetchone()
             conn.execute(
                 """
-                INSERT INTO workspace_pointer(
-                    workspace_id, active_corpus_id, previous_corpus_id
+                INSERT INTO namespace_pointer(
+                    namespace_id, active_corpus_id, previous_corpus_id
                 ) VALUES (%s, %s, %s)
-                ON CONFLICT (workspace_id) DO NOTHING
+                ON CONFLICT (namespace_id) DO NOTHING
                 """,
                 (
-                    source_workspace,
+                    source_namespace,
                     ptr["active_corpus_id"] if ptr else None,
                     ptr["previous_corpus_id"] if ptr else None,
                 ),
             )
-            for workspace in additional_workspaces:
+            for namespace in additional_namespaces:
                 conn.execute(
-                    "INSERT INTO workspaces(workspace_id) VALUES (%s) ON CONFLICT DO NOTHING",
-                    (workspace,),
+                    "INSERT INTO namespaces(namespace_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                    (namespace,),
                 )
                 conn.execute(
                     """
-                    INSERT INTO workspace_pointer(workspace_id, active_corpus_id, previous_corpus_id)
-                    VALUES (%s, NULL, NULL) ON CONFLICT (workspace_id) DO NOTHING
+                    INSERT INTO namespace_pointer(namespace_id, active_corpus_id, previous_corpus_id)
+                    VALUES (%s, NULL, NULL) ON CONFLICT (namespace_id) DO NOTHING
                     """,
-                    (workspace,),
+                    (namespace,),
                 )
             conn.execute("DROP INDEX IF EXISTS corpora_one_active")
             conn.execute(
                 """
-                CREATE UNIQUE INDEX IF NOT EXISTS corpora_one_active_per_workspace
-                ON corpora (workspace_id) WHERE status = 'active'
+                CREATE UNIQUE INDEX IF NOT EXISTS corpora_one_active_per_namespace
+                ON corpora (namespace_id) WHERE status = 'active'
                 """
             )
-            if not self._column_exists(conn, "workspaces", "contour"):
+            if not self._column_exists(conn, "namespaces", "contour"):
                 conn.execute(
-                    "ALTER TABLE workspaces ADD COLUMN contour TEXT NOT NULL DEFAULT 'lab'"
+                    "ALTER TABLE namespaces ADD COLUMN contour TEXT NOT NULL DEFAULT 'lab'"
                 )
-            conn.commit()
-        return {"ok": True, "source_workspace": source_workspace, "applied": True}
+        return {"ok": True, "source_namespace": source_namespace, "applied": True}
 
-    def migrate_operational_context(self) -> dict[str, Any]:
+    def migrate_operational_context(self, *, connection: psycopg.Connection | None = None) -> dict[str, Any]:
         """Additive context tables. Does not touch corpora/pointer/chunks."""
-        with self.connect() as conn:
-            conn.execute("BEGIN")
-            if not self._has_workspace_schema(conn):
-                raise KsError("unbound_workspace", "migrate_workspaces required first")
-            if not self._column_exists(conn, "workspaces", "contour"):
+        with (nullcontext(connection) if connection is not None else self.connect()) as conn:
+            if not self._has_namespace_schema(conn):
+                raise KsError("unbound_namespace", "migrate_namespaces required first")
+            if not self._column_exists(conn, "namespaces", "contour"):
                 conn.execute(
-                    "ALTER TABLE workspaces ADD COLUMN contour TEXT NOT NULL DEFAULT 'lab'"
+                    "ALTER TABLE namespaces ADD COLUMN contour TEXT NOT NULL DEFAULT 'lab'"
                 )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS operational_context_current (
-                    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+                    namespace_id TEXT NOT NULL REFERENCES namespaces(namespace_id),
                     environment TEXT NOT NULL,
                     revision BIGINT NOT NULL,
                     body JSONB NOT NULL,
                     author TEXT NOT NULL,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
-                    PRIMARY KEY (workspace_id, environment),
+                    PRIMARY KEY (namespace_id, environment),
                     CHECK (environment IN ('prod','stage','dev')),
                     CHECK (revision >= 1)
                 )
@@ -285,38 +340,37 @@ class Store:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS operational_context_revision (
-                    workspace_id TEXT NOT NULL,
+                    namespace_id TEXT NOT NULL,
                     environment TEXT NOT NULL,
                     revision BIGINT NOT NULL,
                     body JSONB NOT NULL,
                     author TEXT NOT NULL,
                     updated_at TIMESTAMPTZ NOT NULL,
                     evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
-                    PRIMARY KEY (workspace_id, environment, revision),
+                    PRIMARY KEY (namespace_id, environment, revision),
                     CHECK (environment IN ('prod','stage','dev')),
                     CHECK (revision >= 1)
                 )
                 """
             )
-            conn.commit()
         return {"ok": True, "applied": True}
 
-    def resolve_active_for_workspace(self, workspace_id: str) -> dict[str, Any]:
+    def resolve_active_for_namespace(self, namespace_id: str) -> dict[str, Any]:
         with self.connect() as conn:
-            if not self._has_workspace_schema(conn):
+            if not self._has_namespace_schema(conn):
                 raise KsError(
-                    "unbound_workspace",
-                    "workspace schema not migrated; global pointer is not isolation",
+                    "unbound_namespace",
+                    "namespace schema not migrated; global pointer is not isolation",
                 )
             row = conn.execute(
                 """
                 SELECT active_corpus_id, previous_corpus_id
-                FROM workspace_pointer WHERE workspace_id=%s
+                FROM namespace_pointer WHERE namespace_id=%s
                 """,
-                (workspace_id,),
+                (namespace_id,),
             ).fetchone()
         if row is None:
-            raise KsError("workspace_forbidden", workspace_id)
+            raise KsError("namespace_forbidden", namespace_id)
         if not row.get("active_corpus_id"):
             raise KsError("no_active")
         return {
@@ -325,45 +379,45 @@ class Store:
             "previous_corpus_id": row.get("previous_corpus_id"),
         }
 
-    def require_corpus_in_workspace(self, corpus_id: str, workspace_id: str) -> None:
+    def require_corpus_in_namespace(self, corpus_id: str, namespace_id: str) -> None:
         if not corpus_id or corpus_id == "active":
             raise KsError("corpus_id_required")
         with self.connect() as conn:
-            if not self._column_exists(conn, "corpora", "workspace_id"):
+            if not self._column_exists(conn, "corpora", "namespace_id"):
                 raise KsError(
-                    "unbound_workspace",
-                    "workspace schema not migrated; global pointer is not isolation",
+                    "unbound_namespace",
+                    "namespace schema not migrated; global pointer is not isolation",
                 )
             row = conn.execute(
-                "SELECT workspace_id FROM corpora WHERE corpus_id=%s",
+                "SELECT namespace_id FROM corpora WHERE corpus_id=%s",
                 (corpus_id,),
             ).fetchone()
         if row is None:
             raise KsError("unknown_corpus", corpus_id)
-        if row["workspace_id"] != workspace_id:
-            raise KsError("corpus_not_in_workspace", corpus_id)
+        if row["namespace_id"] != namespace_id:
+            raise KsError("corpus_not_in_namespace", corpus_id)
 
-    def _sync_workspace_pointer(
+    def _sync_namespace_pointer(
         self,
         conn: psycopg.Connection,
         *,
-        workspace_id: str | None,
+        namespace_id: str | None,
         active: str,
         previous: str | None,
     ) -> None:
-        if not workspace_id or not self._has_workspace_schema(conn):
+        if not namespace_id or not self._has_namespace_schema(conn):
             return
         conn.execute(
-            "SELECT workspace_id FROM workspace_pointer WHERE workspace_id=%s FOR UPDATE",
-            (workspace_id,),
+            "SELECT namespace_id FROM namespace_pointer WHERE namespace_id=%s FOR UPDATE",
+            (namespace_id,),
         )
         conn.execute(
             """
-            UPDATE workspace_pointer
+            UPDATE namespace_pointer
             SET active_corpus_id=%s, previous_corpus_id=%s
-            WHERE workspace_id=%s
+            WHERE namespace_id=%s
             """,
-            (active, previous, workspace_id),
+            (active, previous, namespace_id),
         )
 
     def get_corpus(self, corpus_id: str) -> dict[str, Any]:
@@ -388,8 +442,8 @@ class Store:
             "manifest": row["manifest_json"],
         }
 
-    def source_inventory(self, corpus_id: str, workspace: str, repository: str | None = None) -> dict[str, Any]:
-        self.require_corpus_in_workspace(corpus_id, workspace)
+    def source_inventory(self, corpus_id: str, namespace: str, repository: str | None = None) -> dict[str, Any]:
+        self.require_corpus_in_namespace(corpus_id, namespace)
         manifest = self.get_corpus(corpus_id)["manifest"]
         with self.connect() as conn:
             counts = conn.execute(
@@ -409,7 +463,7 @@ class Store:
                 sources.append(entry)
         if repository is not None and not sources:
             raise KsError("source_not_in_manifest", repository)
-        return {"ok": True, "workspace": workspace, "corpus_id": corpus_id, "sources": sources,
+        return {"ok": True, "namespace": namespace, "corpus_id": corpus_id, "sources": sources,
                 "search_modes": {"fts": True, "path": True, "symbol": bool(symbols)}}
 
     def _pointer(self) -> dict[str, Optional[str]]:
@@ -607,8 +661,8 @@ class Store:
                     """
                 ).fetchone()
                 cols = "corpus_id, status, gates"
-                if self._column_exists(conn, "corpora", "workspace_id"):
-                    cols += ", workspace_id"
+                if self._column_exists(conn, "corpora", "namespace_id"):
+                    cols += ", namespace_id"
                 row = conn.execute(
                     f"""
                     SELECT {cols} FROM corpora
@@ -623,12 +677,12 @@ class Store:
                         "promote_rejected",
                         f"status={row['status']} gates={row['gates']}",
                     )
-                ws = row.get("workspace_id")
-                if ws and self._has_workspace_schema(conn):
+                ws = row.get("namespace_id")
+                if ws and self._has_namespace_schema(conn):
                     wptr = conn.execute(
                         """
-                        SELECT active_corpus_id FROM workspace_pointer
-                        WHERE workspace_id=%s FOR UPDATE
+                        SELECT active_corpus_id FROM namespace_pointer
+                        WHERE namespace_id=%s FOR UPDATE
                         """,
                         (ws,),
                     ).fetchone()
@@ -654,9 +708,9 @@ class Store:
                         """,
                         (corpus_id, old),
                     )
-                self._sync_workspace_pointer(
+                self._sync_namespace_pointer(
                     conn,
-                    workspace_id=ws,
+                    namespace_id=ws,
                     active=corpus_id,
                     previous=old,
                 )
@@ -676,8 +730,8 @@ class Store:
                     """
                 ).fetchone()
                 cols = "corpus_id, status, gates"
-                if self._column_exists(conn, "corpora", "workspace_id"):
-                    cols += ", workspace_id"
+                if self._column_exists(conn, "corpora", "namespace_id"):
+                    cols += ", namespace_id"
                 row = conn.execute(
                     f"""
                     SELECT {cols} FROM corpora
@@ -687,12 +741,12 @@ class Store:
                 ).fetchone()
                 if row is None:
                     raise KsError("unknown_corpus", corpus_id)
-                ws = row.get("workspace_id")
-                if ws and self._has_workspace_schema(conn):
+                ws = row.get("namespace_id")
+                if ws and self._has_namespace_schema(conn):
                     wptr = conn.execute(
                         """
-                        SELECT active_corpus_id FROM workspace_pointer
-                        WHERE workspace_id=%s FOR UPDATE
+                        SELECT active_corpus_id FROM namespace_pointer
+                        WHERE namespace_id=%s FOR UPDATE
                         """,
                         (ws,),
                     ).fetchone()
@@ -727,9 +781,9 @@ class Store:
                         """,
                         (corpus_id, current),
                     )
-                self._sync_workspace_pointer(
+                self._sync_namespace_pointer(
                     conn,
-                    workspace_id=ws,
+                    namespace_id=ws,
                     active=corpus_id,
                     previous=current,
                 )
@@ -756,30 +810,30 @@ class Store:
         return [dict(r) for r in rows]
 
     def get_operational_context(
-        self, workspace_id: str, environment: str
+        self, namespace_id: str, environment: str
     ) -> dict[str, Any]:
         require_environment(environment)
         with self.connect() as conn:
             ws = conn.execute(
-                "SELECT workspace_id, contour FROM workspaces WHERE workspace_id=%s",
-                (workspace_id,),
+                "SELECT namespace_id, contour FROM namespaces WHERE namespace_id=%s",
+                (namespace_id,),
             ).fetchone()
             if not ws:
-                raise KsError("not_found", "workspace")
+                raise KsError("not_found", "namespace")
             row = conn.execute(
                 """
-                SELECT workspace_id, environment, revision, body, author,
+                SELECT namespace_id, environment, revision, body, author,
                        updated_at, evidence
                 FROM operational_context_current
-                WHERE workspace_id=%s AND environment=%s
+                WHERE namespace_id=%s AND environment=%s
                 """,
-                (workspace_id, environment),
+                (namespace_id, environment),
             ).fetchone()
             if not row:
                 return {
                     "ok": True,
                     "contour": ws["contour"],
-                    "workspace_id": workspace_id,
+                    "namespace_id": namespace_id,
                     "environment": environment,
                     "revision": 0,
                     "body": empty_context_body(),
@@ -791,7 +845,7 @@ class Store:
             return {
                 "ok": True,
                 "contour": ws["contour"],
-                "workspace_id": row["workspace_id"],
+                "namespace_id": row["namespace_id"],
                 "environment": row["environment"],
                 "revision": int(row["revision"]),
                 "body": row["body"],
@@ -805,7 +859,7 @@ class Store:
 
     def put_operational_context(
         self,
-        workspace_id: str,
+        namespace_id: str,
         environment: str,
         *,
         body: Any,
@@ -826,18 +880,18 @@ class Store:
         with self.connect() as conn:
             conn.execute("BEGIN")
             ws = conn.execute(
-                "SELECT workspace_id, contour FROM workspaces WHERE workspace_id=%s FOR UPDATE",
-                (workspace_id,),
+                "SELECT namespace_id, contour FROM namespaces WHERE namespace_id=%s FOR UPDATE",
+                (namespace_id,),
             ).fetchone()
             if not ws:
-                raise KsError("not_found", "workspace")
+                raise KsError("not_found", "namespace")
             cur = conn.execute(
                 """
                 SELECT revision FROM operational_context_current
-                WHERE workspace_id=%s AND environment=%s
+                WHERE namespace_id=%s AND environment=%s
                 FOR UPDATE
                 """,
-                (workspace_id, environment),
+                (namespace_id, environment),
             ).fetchone()
             current_rev = int(cur["revision"]) if cur else 0
             if current_rev != expected_revision:
@@ -850,18 +904,18 @@ class Store:
             row = conn.execute(
                 """
                 INSERT INTO operational_context_current(
-                    workspace_id, environment, revision, body, author, updated_at, evidence
+                    namespace_id, environment, revision, body, author, updated_at, evidence
                 ) VALUES (%s, %s, %s, %s, %s, now(), %s)
-                ON CONFLICT (workspace_id, environment) DO UPDATE SET
+                ON CONFLICT (namespace_id, environment) DO UPDATE SET
                     revision=EXCLUDED.revision,
                     body=EXCLUDED.body,
                     author=EXCLUDED.author,
                     updated_at=EXCLUDED.updated_at,
                     evidence=EXCLUDED.evidence
-                RETURNING workspace_id, environment, revision, body, author, updated_at, evidence
+                RETURNING namespace_id, environment, revision, body, author, updated_at, evidence
                 """,
                 (
-                    workspace_id,
+                    namespace_id,
                     environment,
                     new_rev,
                     Json(norm),
@@ -872,11 +926,11 @@ class Store:
             conn.execute(
                 """
                 INSERT INTO operational_context_revision(
-                    workspace_id, environment, revision, body, author, updated_at, evidence
+                    namespace_id, environment, revision, body, author, updated_at, evidence
                 ) VALUES (%s, %s, %s, %s, %s, now(), %s)
                 """,
                 (
-                    workspace_id,
+                    namespace_id,
                     environment,
                     new_rev,
                     Json(norm),
@@ -893,7 +947,7 @@ class Store:
 
     def list_operational_context_revisions(
         self,
-        workspace_id: str,
+        namespace_id: str,
         environment: str,
         *,
         limit: int = 20,
@@ -906,15 +960,15 @@ class Store:
                 """
                 SELECT revision, author, updated_at, evidence
                 FROM operational_context_revision
-                WHERE workspace_id=%s AND environment=%s
+                WHERE namespace_id=%s AND environment=%s
                 ORDER BY revision DESC
                 LIMIT %s
                 """,
-                (workspace_id, environment, limit),
+                (namespace_id, environment, limit),
             ).fetchall()
         return {
             "ok": True,
-            "workspace_id": workspace_id,
+            "namespace_id": namespace_id,
             "environment": environment,
             "revisions": [
                 {

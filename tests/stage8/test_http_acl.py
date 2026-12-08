@@ -43,14 +43,14 @@ def _git_repo(tmp: Path, files: dict[str, bytes]) -> str:
     ).stdout.strip()
 
 
-def _corpus(dsn: str, tmp: Path, name: str, workspace_id: str | None = None) -> dict:
+def _corpus(dsn: str, tmp: Path, name: str, namespace_id: str | None = None) -> dict:
     sha = _git_repo(tmp, {"docs/a.txt": f"{name}\nalpha_token_{name}\n".encode()})
     repo = "rnd/test-" + uuid.uuid4().hex
     rep = import_sources(
         dsn,
         [Source(repository=repo, commit_sha=sha, root=str(tmp), kind="research_doc")],
         notes="stage8-" + name + "-" + uuid.uuid4().hex,
-        workspace_id=workspace_id,
+        namespace_id=namespace_id,
     )
     return {"corpus_id": rep["corpus_id"], "repository": repo, "sha": sha, "name": name}
 
@@ -59,9 +59,9 @@ def _corpus(dsn: str, tmp: Path, name: str, workspace_id: str | None = None) -> 
 def _client(dsn: str, **kwargs) -> Iterator[TestClient]:
     principals = PrincipalStore.from_plain(
         {
-            "tok-kvm": {"id": "ops-kvm", "workspaces": ["example"]},
-            "tok-sr": {"id": "ops-sr", "workspaces": ["sample"]},
-            "tok-both": {"id": "ops-both", "workspaces": ["example", "sample"]},
+            "tok-kvm": {"id": "ops-kvm", "namespaces": ["example"]},
+            "tok-sr": {"id": "ops-sr", "namespaces": ["sample"]},
+            "tok-both": {"id": "ops-both", "namespaces": ["example", "sample"]},
         }
     )
     with TestClient(create_app(dsn, principals, **kwargs)) as client:
@@ -78,24 +78,36 @@ def test_healthz_has_no_auth(isolated_dsn: str) -> None:
         assert ready.json()["request_id"] == ready.headers.get("x-request-id")
 
 
+def test_removed_selector_cannot_fall_back_to_principal_default(isolated_dsn: str) -> None:
+    with _client(isolated_dsn) as client:
+        auth = {"Authorization": "Bearer tok-kvm"}
+        assert client.get("/v1/workspaces/example/active", headers=auth).status_code == 404
+        assert client.post("/v1/search", headers=auth, json={
+            "corpus_id": "example", "workspace": "other",
+        }).status_code == 400
+        assert client.post("/v1/search", headers={**auth, "X-KS-Workspace": "other"}, json={
+            "corpus_id": "example",
+        }).status_code == 400
+
+
 def test_http_acl_and_pin(isolated_dsn: str, tmp_path: Path) -> None:
     store = Store(isolated_dsn)
     store.init()
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    a = _corpus(isolated_dsn, tmp_path / "a", "one", workspace_id="example")
-    b = _corpus(isolated_dsn, tmp_path / "b", "two", workspace_id="example")
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    a = _corpus(isolated_dsn, tmp_path / "a", "one", namespace_id="example")
+    b = _corpus(isolated_dsn, tmp_path / "b", "two", namespace_id="example")
     store.set_gates(a["corpus_id"], passed=True)
     store.promote(a["corpus_id"])
     with _client(isolated_dsn) as client:
         auth = {"Authorization": "Bearer tok-kvm"}
-        active = client.get("/v1/workspaces/example/active", headers=auth)
+        active = client.get("/v1/namespaces/example/active", headers=auth)
         assert active.status_code == 200
         assert active.json()["corpus_id"] == a["corpus_id"]
         rid = active.headers.get("x-request-id")
         assert rid
         assert active.json()["request_id"] == rid
         pinned = a["corpus_id"]
-        route = f"/v1/workspaces/example/corpora/{pinned}/sources"
+        route = f"/v1/namespaces/example/corpora/{pinned}/sources"
         inventory = client.get(route, headers=auth).json()
         assert inventory["sources"] == [{"repository": a["repository"], "commit_sha": a["sha"],
                                          "kind": "research_doc", "indexed_files": 1}]
@@ -133,7 +145,7 @@ def test_http_acl_and_pin(isolated_dsn: str, tmp_path: Path) -> None:
 
         store.set_gates(b["corpus_id"], passed=True)
         store.promote(b["corpus_id"])
-        after = client.get("/v1/workspaces/example/active", headers=auth)
+        after = client.get("/v1/namespaces/example/active", headers=auth)
         assert after.json()["corpus_id"] == b["corpus_id"]
         still = client.post(
             "/v1/search",
@@ -150,7 +162,7 @@ def test_http_acl_and_pin(isolated_dsn: str, tmp_path: Path) -> None:
             json={"corpus_id": pinned, "q": "alpha_token_one", "mode": "fts", "limit": 8},
         )
         assert foreign.status_code == 403
-        assert foreign.json()["error"]["code"] == "corpus_not_in_workspace"
+        assert foreign.json()["error"]["code"] == "corpus_not_in_namespace"
         assert foreign.json()["request_id"]
 
         foreign_chunk = client.get(
@@ -161,11 +173,11 @@ def test_http_acl_and_pin(isolated_dsn: str, tmp_path: Path) -> None:
 
         header_switch = client.post(
             "/v1/search",
-            headers={"Authorization": "Bearer tok-kvm", "X-KS-Workspace": "sample"},
+            headers={"Authorization": "Bearer tok-kvm", "X-KS-Namespace": "sample"},
             json={"corpus_id": pinned, "q": "alpha_token_one", "mode": "fts", "limit": 8},
         )
         assert header_switch.status_code == 200
-        assert header_switch.json()["workspace"] == "example"
+        assert header_switch.json()["namespace"] == "example"
 
         body_switch = client.post(
             "/v1/search",
@@ -175,12 +187,12 @@ def test_http_acl_and_pin(isolated_dsn: str, tmp_path: Path) -> None:
                 "q": "alpha_token_one",
                 "mode": "fts",
                 "limit": 8,
-                "workspace": "sample",
+                "namespace": "sample",
             },
         )
         assert body_switch.status_code == 403
 
-        other_ws = client.get("/v1/workspaces/sample/active", headers=auth)
+        other_ws = client.get("/v1/namespaces/sample/active", headers=auth)
         assert other_ws.status_code == 403
 
         no_auth = client.post(
@@ -204,10 +216,10 @@ def test_http_acl_and_pin(isolated_dsn: str, tmp_path: Path) -> None:
             json={"corpus_id": pinned, "q": "alpha_token_one", "mode": "fts", "limit": 8},
         )
         assert both_unbound.status_code == 401
-        assert both_unbound.json()["error"]["code"] == "unbound_workspace"
+        assert both_unbound.json()["error"]["code"] == "unbound_namespace"
 
         both = client.get(
-            "/v1/workspaces/example/active",
+            "/v1/namespaces/example/active",
             headers={"Authorization": "Bearer tok-both"},
         )
         assert both.status_code == 200

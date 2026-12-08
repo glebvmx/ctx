@@ -43,5 +43,5 @@ def promote_ready(
         "promote_ready": ready,
         "rca_closed": False,
         "production_agents": "not retargeted",
-        "workspace": "example",
+        "namespace": "example",
     }

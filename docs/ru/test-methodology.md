@@ -23,10 +23,10 @@ CTX индексирует два файла на коммите Linux 6.12.113 
 
 ## Быстрый запуск сценария с задачами
 
-Чтобы повторить сценарий для v0.1.2, используйте Python 3.10 или новее, Git и Docker. Команды создают временную PostgreSQL 16 и слушают только локальный интерфейс. Для установки нужны доступ к GitHub, PyPI и Docker Hub. Для каждого запуска создавайте свежую демобазу. [README проверяемого тега](https://github.com/glebvmx/ctx/blob/v0.1.2/README.md)
+Чтобы повторить сценарий, используйте Python 3.10 или новее, Git и Docker. Команды создают временную PostgreSQL 16 и слушают только локальный интерфейс. Для установки нужны доступ к GitHub, PyPI и Docker Hub. Для каждого запуска создавайте свежую демобазу. [README проверяемого тега](../../README.ru.md)
 
 ```sh
-git clone --branch v0.1.2 --single-branch https://github.com/glebvmx/ctx.git
+git clone --branch v0.2.0 --single-branch https://github.com/glebvmx/ctx.git
 cd ctx
 docker run --rm -d --name ctx-demo-db \
   -e POSTGRES_PASSWORD=ctx-demo -e POSTGRES_DB=ctx_demo \
@@ -38,7 +38,7 @@ export KS_PG_DSN=postgresql://postgres:ctx-demo@127.0.0.1:55432/ctx_demo
 python examples/engineering-workflow/run.py
 ```
 
-В выводе найдите заблокированную задачу с пометкой `[blocked]`, ссылку на `retry-policy.txt:1-3` и строку `Other workspace: HTTP 403`. Пока контейнер работает, в нём можно проверить индексы и план полнотекстового запроса. По окончании работы удалите одноразовую базу командой `docker stop ctx-demo-db`. [Проверка индексов и плана запроса](postgresql.md#проверка-индексов-и-плана-запроса-на-демобазе)
+В выводе найдите заблокированную задачу с пометкой `[blocked]`, ссылку на `retry-policy.txt:1-3` и строку `Other namespace: HTTP 403`. Пока контейнер работает, в нём можно проверить индексы и план полнотекстового запроса. По окончании работы удалите одноразовую базу командой `docker stop ctx-demo-db`. [Проверка индексов и плана запроса](postgresql.md#проверка-индексов-и-плана-запроса-на-демобазе)
 
 ## Как запустить набор тестов
 

@@ -33,7 +33,7 @@ def installed_ctx():
 @pytest.fixture
 def http_fixture(isolated_dsn, tmp_path):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     store.migrate_operational_context()
     board = TaskBoard(store)
     board.migrate()
@@ -43,7 +43,7 @@ def http_fixture(isolated_dsn, tmp_path):
     sha = _git_repo(mirror, {"docs/test.txt": b"ctxpackagingfixture indexed line\n"})
     corpus = import_sources(isolated_dsn, [
         Source("rnd/wheel-fixture", sha, str(mirror), "research_doc"),
-    ], workspace_id="example")["corpus_id"]
+    ], namespace_id="example")["corpus_id"]
     store.set_gates(corpus, passed=True)
     store.promote(corpus)
     exact_integer = 2**53 + 1
@@ -59,11 +59,11 @@ def http_fixture(isolated_dsn, tmp_path):
 
     principals = PrincipalStore.from_plain({
         "fixture-context-token": {
-            "id": "fixture-context", "workspaces": ["example"],
+            "id": "fixture-context", "namespaces": ["example"],
             "environments": ["stage"], "scopes": ["context:read", "context:write"],
         },
         "fixture-worker-token": {
-            "id": "fixture-worker", "workspaces": ["example"], "scopes": ["tasks:read", "tasks:write"],
+            "id": "fixture-worker", "namespaces": ["example"], "scopes": ["tasks:read", "tasks:write"],
         },
     })
     app = create_app(isolated_dsn, principals)
@@ -98,7 +98,7 @@ def test_wheel_context_retrieval_and_task_resume(installed_ctx, http_fixture, tm
     worker_file.write_text("fixture-worker-token\n")
     worker_file.chmod(0o600)
     context = ["--environment", "stage", "--base", base, "--curl-config", str(context_file)]
-    board = ["--base", base, "--workspace", "example", "--token-file", str(worker_file)]
+    board = ["--base", base, "--namespace", "example", "--token-file", str(worker_file)]
     legacy_session = tmp_path / "legacy-session.json"
     new_session = tmp_path / "new-session.json"
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
@@ -138,4 +138,4 @@ def test_wheel_context_retrieval_and_task_resume(installed_ctx, http_fixture, tm
                       "--version", str(initial["task"]["version"] - 1), "--note", "stale write", code=3)
     assert conflict["error"]["code"] == "task_conflict"
     assert invoke("task", *board, "get", task_id)["task"] == initial["task"]
-    assert invoke("plan", "validate", "--file", str(repo / "examples/project.yaml"))["workspace"] == "example"
+    assert invoke("plan", "validate", "--file", str(repo / "examples/project.yaml"))["namespace"] == "example"

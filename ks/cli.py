@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.dsn,
                 sources,
                 notes=notes,
-                workspace_id=str(spec.get("workspace") or "") or None,
+                namespace_id=str(spec.get("namespace") or "") or None,
             )
             store = Store(args.dsn)
             ver = verify_all_chunks(store, report["corpus_id"])

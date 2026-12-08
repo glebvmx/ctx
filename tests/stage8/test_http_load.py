@@ -37,12 +37,12 @@ def _http_backends(dsn: str) -> int:
 def test_load_latency_and_connections(isolated_dsn: str, tmp_path: Path) -> None:
     store = Store(isolated_dsn)
     store.init()
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    a = _corpus(isolated_dsn, tmp_path / "load", "load", workspace_id="example")
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    a = _corpus(isolated_dsn, tmp_path / "load", "load", namespace_id="example")
     store.set_gates(a["corpus_id"], passed=True)
     store.promote(a["corpus_id"])
     principals = PrincipalStore.from_plain(
-        {"tok-kvm": {"id": "ops-kvm", "workspaces": ["example"]}}
+        {"tok-kvm": {"id": "ops-kvm", "namespaces": ["example"]}}
     )
     app = create_app(isolated_dsn, principals, workers=4, queued=4)
     payload = {
@@ -141,12 +141,12 @@ def test_load_latency_and_connections(isolated_dsn: str, tmp_path: Path) -> None
 
 def test_sql_timeout_does_not_leave_backends(isolated_dsn: str, tmp_path: Path) -> None:
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    a = _corpus(isolated_dsn, tmp_path / "slow", "slow", workspace_id="example")
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    a = _corpus(isolated_dsn, tmp_path / "slow", "slow", namespace_id="example")
     store.set_gates(a["corpus_id"], passed=True)
     store.promote(a["corpus_id"])
     principals = PrincipalStore.from_plain(
-        {"tok-kvm": {"id": "ops-kvm", "workspaces": ["example"]}}
+        {"tok-kvm": {"id": "ops-kvm", "namespaces": ["example"]}}
     )
     app = create_app(
         isolated_dsn,

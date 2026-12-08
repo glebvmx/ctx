@@ -18,13 +18,13 @@ from tests.stage8.test_http_acl import _corpus
 
 TOKEN = "private-fixture-token"
 QUERY = "alpha_token_observe"
-CONTEXT = "/v1/workspaces/example/environments/stage/context"
+CONTEXT = "/v1/namespaces/example/environments/stage/context"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 
 def _app(dsn, **settings):
     principals = PrincipalStore.from_plain({
-        TOKEN: {"id": "tester", "workspaces": ["example"], "environments": ["stage"],
+        TOKEN: {"id": "tester", "namespaces": ["example"], "environments": ["stage"],
                 "scopes": ["context:read", "context:write"]},
     })
     return create_app(dsn, principals, **settings)
@@ -39,8 +39,8 @@ def _search(client, pin, q=QUERY, headers=HEADERS):
 
 
 def test_search_observation(isolated_dsn, tmp_path, monkeypatch):
-    Store(isolated_dsn).migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    pin = _corpus(isolated_dsn, tmp_path / "repo", "observe", workspace_id="example")["corpus_id"]
+    Store(isolated_dsn).migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    pin = _corpus(isolated_dsn, tmp_path / "repo", "observe", namespace_id="example")["corpus_id"]
     packets = []
     monkeypatch.setenv("KS_HTTP_OBSERVABILITY", "1")
     monkeypatch.setattr(observation, "_send", packets.append)
@@ -70,8 +70,8 @@ def test_search_observation(isolated_dsn, tmp_path, monkeypatch):
 
 
 def test_deadline_sql_cancel_and_busy(isolated_dsn, tmp_path, monkeypatch):
-    Store(isolated_dsn).migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    pin = _corpus(isolated_dsn, tmp_path / "repo", "observe", workspace_id="example")["corpus_id"]
+    Store(isolated_dsn).migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    pin = _corpus(isolated_dsn, tmp_path / "repo", "observe", namespace_id="example")["corpus_id"]
     packets = []
     monkeypatch.setenv("KS_HTTP_OBSERVABILITY", "1")
     monkeypatch.setattr(observation, "_send", packets.append)
@@ -126,9 +126,9 @@ def test_db_connection_failure(tmp_path, monkeypatch):
 
 def test_missing_and_full_sink_preserve_readiness_search_and_occ(isolated_dsn, tmp_path, monkeypatch):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     store.migrate_operational_context()
-    pin = _corpus(isolated_dsn, tmp_path / "repo", "observe", workspace_id="example")["corpus_id"]
+    pin = _corpus(isolated_dsn, tmp_path / "repo", "observe", namespace_id="example")["corpus_id"]
     monkeypatch.setenv("KS_HTTP_OBSERVABILITY", "1")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(observation, "JOURNAL_SOCKET", "journal.sock")

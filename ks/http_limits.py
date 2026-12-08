@@ -7,8 +7,8 @@ from __future__ import annotations
 
 # corpus_id is ks-c- + 32 hex (37). 64 leaves room without accepting blobs.
 CORPUS_ID_MAX = 64
-# workspace_id values are short tokens (example, sample).
-WORKSPACE_MAX = 64
+# namespace_id values are short tokens (example, sample).
+NAMESPACE_MAX = 64
 # RCA / holdout questions are a sentence. 512 tokens is already abusive for FTS.
 Q_MAX = 512
 # Repo-relative git paths in this catalog are well under this.
@@ -21,7 +21,7 @@ CHUNK_ID_MAX = 1024
 TOKEN_MAX = 256
 # Bound ordinary requests, including context notes with evidence references.
 BODY_MAX_BYTES = 128 * 1024
-# Git plan sync submits the complete workspace plan in a single revision.
+# Git plan sync submits the complete namespace plan in a single revision.
 PLAN_BODY_MAX_BYTES = 4 * 1024 * 1024
 # get over HTTP is a citation window, not a whole blob. 5 × line-windows-80.
 GET_MAX_LINES = 400

@@ -12,10 +12,10 @@ from ks.errors import KsError
 
 STATUS = {
     "unauthenticated": 401,
-    "unbound_workspace": 401,
-    "workspace_forbidden": 403,
-    "workspace_mismatch": 403,
-    "corpus_not_in_workspace": 403,
+    "unbound_namespace": 401,
+    "namespace_forbidden": 403,
+    "namespace_mismatch": 403,
+    "corpus_not_in_namespace": 403,
     "scope_forbidden": 403,
     "environment_forbidden": 403,
     "context_conflict": 409,

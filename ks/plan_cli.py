@@ -34,7 +34,7 @@ def render_roadmap(plan: dict) -> str:
 
 
 def render_plan(plan: dict) -> str:
-    lines = ["# Implementation plan", "", f"Workspace: `{plan['workspace']}`", ""]
+    lines = ["# Implementation plan", "", f"Namespace: `{plan['namespace']}`", ""]
     milestones = {m["id"]: m for m in plan["milestones"]}
     for task in plan["tasks"]:
         lines.extend([f"## {task['id']}: {task['title']}", "",
@@ -49,7 +49,7 @@ def render_plan(plan: dict) -> str:
 def main(argv=None, *, prog=None) -> int:
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("--base")
-    parser.add_argument("--workspace")
+    parser.add_argument("--namespace")
     parser.add_argument("--curl-config", type=Path)
     parser.add_argument("--token-file", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -72,7 +72,7 @@ def main(argv=None, *, prog=None) -> int:
         print(json.dumps(exc.envelope(), ensure_ascii=False))
         return 2
     if args.command == "validate":
-        print(json.dumps({"ok": True, "workspace": plan["workspace"],
+        print(json.dumps({"ok": True, "namespace": plan["namespace"],
                           "milestones": len(plan["milestones"]), "tasks": len(plan["tasks"])}))
         return 0
     if args.command == "render":
@@ -80,13 +80,13 @@ def main(argv=None, *, prog=None) -> int:
         args.plan_out.write_text(render_plan(plan), encoding="utf-8")
         print(json.dumps({"ok": True, "roadmap": str(args.roadmap_out), "plan": str(args.plan_out)}))
         return 0
-    if not args.base or not args.workspace:
-        parser.error("--base and --workspace are required for HTTP commands")
-    if plan is not None and plan["workspace"] != args.workspace:
-        parser.error("--workspace does not match plan workspace")
-    client = ContextWorkflow(base=args.base, workspace=args.workspace, environment="dev",
+    if not args.base or not args.namespace:
+        parser.error("--base and --namespace are required for HTTP commands")
+    if plan is not None and plan["namespace"] != args.namespace:
+        parser.error("--namespace does not match plan namespace")
+    client = ContextWorkflow(base=args.base, namespace=args.namespace, environment="dev",
                              token=_load_token(args.token_file, args.curl_config), retries=1)
-    route = f"/v1/workspaces/{quote(args.workspace, safe='')}/plan/"
+    route = f"/v1/namespaces/{quote(args.namespace, safe='')}/plan/"
     if args.command == "diff":
         method, path, body = "POST", route + "preview", {
             "source_commit": args.source_commit, "plan": plan}

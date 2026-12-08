@@ -3,7 +3,7 @@ info:
   title: CTX HTTP API
   version: v1
   description: >
-    Engineering context and pinned source retrieval. Authorization is workspace scoped.
+    Engineering context and pinned source retrieval. Authorization is namespace scoped.
 servers:
   - url: http://127.0.0.1:8080
     description: Uvicorn bind (loopback only)
@@ -24,26 +24,26 @@ paths:
           description: Database accepts SELECT 1
         "503":
           description: Database not ready
-  /v1/workspaces/{workspace}/active:
+  /v1/namespaces/{namespace}/active:
     get:
-      summary: Active corpus for a bound workspace
+      summary: Active corpus for a bound namespace
       parameters:
-        - $ref: "#/components/parameters/workspacePath"
-        - $ref: "#/components/parameters/xWorkspace"
+        - $ref: "#/components/parameters/namespacePath"
+        - $ref: "#/components/parameters/xNamespace"
       responses:
         "200":
-          description: Pointer for that workspace
+          description: Pointer for that namespace
         "401":
           description: Missing/unknown Bearer or schema not migrated
         "403":
-          description: Workspace not in the principal set
+          description: Namespace not in the principal set
         "404":
           description: no_active
   /v1/search:
     post:
       summary: Search a pinned corpus_id
       parameters:
-        - $ref: "#/components/parameters/xWorkspace"
+        - $ref: "#/components/parameters/xNamespace"
       requestBody:
         required: true
         content:
@@ -56,9 +56,9 @@ paths:
         "400":
           description: corpus_id_required or invalid_request
         "401":
-          description: unauthenticated or unbound_workspace
+          description: unauthenticated or unbound_namespace
         "403":
-          description: workspace_forbidden or corpus_not_in_workspace
+          description: namespace_forbidden or corpus_not_in_namespace
         "504":
           description: timeout (SQL cancelled; worker slot held until the thread ends)
         "503":
@@ -75,23 +75,23 @@ paths:
           in: path
           required: true
           schema: { type: string }
-        - name: workspace
+        - name: namespace
           in: query
           required: false
           schema: { type: string }
-        - $ref: "#/components/parameters/xWorkspace"
+        - $ref: "#/components/parameters/xNamespace"
       responses:
         "200":
           description: Body plus citation
         "403":
-          description: corpus_not_in_workspace
+          description: corpus_not_in_namespace
         "404":
           description: unknown_chunk / unknown_corpus
-  /v1/workspaces/{workspace}/environments/{environment}/context:
+  /v1/namespaces/{namespace}/environments/{environment}/context:
     parameters:
-      - $ref: "#/components/parameters/workspacePath"
+      - $ref: "#/components/parameters/namespacePath"
       - $ref: "#/components/parameters/environmentPath"
-      - $ref: "#/components/parameters/xWorkspace"
+      - $ref: "#/components/parameters/xNamespace"
     get:
       summary: Read current operational context
       description: Requires context:read and explicit environment grant.
@@ -101,7 +101,7 @@ paths:
         "401":
           description: Missing or invalid token
         "403":
-          description: Workspace, scope or environment denied
+          description: Namespace, scope or environment denied
     put:
       summary: Update context with optimistic concurrency control
       description: Requires context:write and explicit environment grant. Does not change corpus pins.
@@ -119,17 +119,17 @@ paths:
         "401":
           description: Missing or invalid token
         "403":
-          description: Workspace, scope or environment denied
+          description: Namespace, scope or environment denied
         "409":
           description: context_conflict; reconcile against the current revision
-  /v1/workspaces/{workspace}/environments/{environment}/context/revisions:
+  /v1/namespaces/{namespace}/environments/{environment}/context/revisions:
     get:
       summary: List context revision metadata
       description: Requires context:read and explicit environment grant.
       parameters:
-        - $ref: "#/components/parameters/workspacePath"
+        - $ref: "#/components/parameters/namespacePath"
         - $ref: "#/components/parameters/environmentPath"
-        - $ref: "#/components/parameters/xWorkspace"
+        - $ref: "#/components/parameters/xNamespace"
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
@@ -137,16 +137,16 @@ paths:
         "200":
           description: Bounded revision metadata
         "400":
-          description: Invalid limit or workspace
+          description: Invalid limit or namespace
         "401":
           description: Missing or invalid token
         "403":
-          description: Workspace, scope or environment denied
-  /v1/workspaces/{workspace}/corpora/{corpus_id}/sources:
+          description: Namespace, scope or environment denied
+  /v1/namespaces/{namespace}/corpora/{corpus_id}/sources:
     get:
       summary: Inspect repositories and search capabilities of a pinned corpus
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/namespacePath'
       - name: corpus_id
         in: path
         required: true
@@ -169,14 +169,14 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '404':
           description: Unknown corpus
-  /v1/workspaces/{workspace}/tasks:
+  /v1/namespaces/{namespace}/tasks:
     get:
       summary: Tasks
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/namespacePath'
       - name: status
         in: query
         required: false
@@ -200,7 +200,7 @@ paths:
           maximum: 1000000
           minimum: 0
           default: 0
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/xNamespace'
       responses:
         '200':
           description: Operation completed
@@ -209,12 +209,12 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
     post:
       summary: Create
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/namespacePath'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -230,15 +230,15 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/tasks/claim:
+  /v1/namespaces/{namespace}/tasks/claim:
     post:
       summary: Claim
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/namespacePath'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -253,14 +253,14 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/tasks/{task_id}:
+  /v1/namespaces/{namespace}/tasks/{task_id}:
     get:
       summary: Get
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/namespacePath'
       - name: task_id
         in: path
         required: true
@@ -272,7 +272,7 @@ paths:
         schema:
           type: boolean
           default: false
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/xNamespace'
       responses:
         '200':
           description: Operation completed
@@ -281,17 +281,17 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
     patch:
       summary: Edit
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/namespacePath'
       - name: task_id
         in: path
         required: true
         schema:
           type: string
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -306,20 +306,20 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/tasks/{task_id}/transitions:
+  /v1/namespaces/{namespace}/tasks/{task_id}/transitions:
     post:
       summary: Transition
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/namespacePath'
       - name: task_id
         in: path
         required: true
         schema:
           type: string
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -334,20 +334,20 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/tasks/{task_id}/recover:
+  /v1/namespaces/{namespace}/tasks/{task_id}/recover:
     post:
       summary: Recover
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/namespacePath'
       - name: task_id
         in: path
         required: true
         schema:
           type: string
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -362,15 +362,15 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/roadmap:
+  /v1/namespaces/{namespace}/roadmap:
     get:
       summary: Roadmap
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/namespacePath'
+      - $ref: '#/components/parameters/xNamespace'
       responses:
         '200':
           description: Operation completed
@@ -379,12 +379,12 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
     post:
       summary: Milestone
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/namespacePath'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -400,20 +400,20 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/roadmap/{milestone_id}:
+  /v1/namespaces/{namespace}/roadmap/{milestone_id}:
     put:
       summary: Edit Milestone
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/namespacePath'
       - name: milestone_id
         in: path
         required: true
         schema:
           type: string
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -428,15 +428,15 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/plan/preview:
+  /v1/namespaces/{namespace}/plan/preview:
     post:
       summary: Preview Plan
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/namespacePath'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -451,15 +451,15 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/plan/apply:
+  /v1/namespaces/{namespace}/plan/apply:
     post:
       summary: Apply Plan
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/namespacePath'
+      - $ref: '#/components/parameters/xNamespace'
       requestBody:
         required: true
         content:
@@ -474,15 +474,15 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
         '409':
           description: Conflict with current state where applicable
-  /v1/workspaces/{workspace}/plan/status:
+  /v1/namespaces/{namespace}/plan/status:
     get:
       summary: Plan Status
       parameters:
-      - $ref: '#/components/parameters/workspacePath'
-      - $ref: '#/components/parameters/xWorkspace'
+      - $ref: '#/components/parameters/namespacePath'
+      - $ref: '#/components/parameters/xNamespace'
       responses:
         '200':
           description: Operation completed
@@ -491,7 +491,7 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Workspace or scope denied
+          description: Namespace or scope denied
 components:
   securitySchemes:
     bearerAuth:
@@ -504,13 +504,13 @@ components:
       in: path
       required: true
       schema: { type: string, enum: [prod, stage, dev] }
-    workspacePath:
-      name: workspace
+    namespacePath:
+      name: namespace
       in: path
       required: true
       schema: { type: string }
-    xWorkspace:
-      name: X-KS-Workspace
+    xNamespace:
+      name: X-KS-Namespace
       in: header
       required: false
       schema: { type: string }
@@ -672,7 +672,7 @@ components:
         limit: { type: integer, minimum: 1, maximum: 32, default: 8 }
         symbol: { type: string, maxLength: 128 }
         path: { type: string, maxLength: 512 }
-        workspace:
+        namespace:
           type: string
           maxLength: 64
           description: Must already be in the principal set

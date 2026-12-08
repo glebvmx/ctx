@@ -15,11 +15,11 @@ from ks.http_auth import PrincipalStore
 from ks.store import Store
 
 
-def test_corpus_kind_changes_content_and_cross_workspace_reuse_is_refused(isolated_dsn, tmp_path):
+def test_corpus_kind_changes_content_and_cross_namespace_reuse_is_refused(isolated_dsn, tmp_path):
     from tests.stage3.test_import_get import _git_repo
     from ks.import_corpus import Source, import_sources, verify_all_chunks
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     sha = _git_repo(tmp_path, {"README.md": b"reference\n", "main.py": b"print('indexed')\n"})
     args = dict(repository="rnd/fixture", commit_sha=sha, root=str(tmp_path))
     docs = import_sources(isolated_dsn, [Source(**args, kind="research_doc")])
@@ -30,15 +30,15 @@ def test_corpus_kind_changes_content_and_cross_workspace_reuse_is_refused(isolat
     assert verify_all_chunks(store, code["corpus_id"])["ok"]
     assert import_sources(isolated_dsn, [Source(**args, kind="upstream_code")])["reused"]
     with pytest.raises(KsError) as caught:
-        import_sources(isolated_dsn, [Source(**args, kind="upstream_code")], workspace_id="sample")
-    assert caught.value.code == "workspace_forbidden"
+        import_sources(isolated_dsn, [Source(**args, kind="upstream_code")], namespace_id="sample")
+    assert caught.value.code == "namespace_forbidden"
     with store.connect() as conn:
-        assert conn.execute("SELECT workspace_id FROM corpora WHERE corpus_id=%s", (code["corpus_id"],)).fetchone()["workspace_id"] == "example"
+        assert conn.execute("SELECT namespace_id FROM corpora WHERE corpus_id=%s", (code["corpus_id"],)).fetchone()["namespace_id"] == "example"
 
 
 def test_first_writers_one_commit_one_conflict(isolated_dsn):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     store.migrate_operational_context()
     start = Barrier(2)
 
@@ -61,7 +61,7 @@ def test_first_writers_one_commit_one_conflict(isolated_dsn):
 
 def test_put_returns_own_receipt_when_next_writer_commits_before_return(isolated_dsn, monkeypatch):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     store.migrate_operational_context()
     connect = store.connect
 
@@ -82,7 +82,7 @@ def test_put_returns_own_receipt_when_next_writer_commits_before_return(isolated
 
 def test_pin_overflow_rejected_without_state_or_history_change(isolated_dsn):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     store.migrate_operational_context()
     with pytest.raises(KsError) as caught:
         store.put_operational_context("example", "stage", body={"deployed_pins": {str(i): "sha" for i in range(33)}},
@@ -95,7 +95,7 @@ def test_pin_overflow_rejected_without_state_or_history_change(isolated_dsn):
 def test_context_migrate_idempotent_and_crud(isolated_dsn: str) -> None:
     store = Store(isolated_dsn)
     store.init()
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     assert store.migrate_operational_context()["ok"] is True
     assert store.migrate_operational_context()["ok"] is True
     empty = store.get_operational_context("example", "stage")
@@ -152,47 +152,47 @@ def test_context_migrate_idempotent_and_crud(isolated_dsn: str) -> None:
 def test_http_context_scopes_fail_closed_and_isolation(isolated_dsn: str) -> None:
     store = Store(isolated_dsn)
     store.init()
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     store.migrate_operational_context()
     principals = PrincipalStore.from_plain(
         {
-            "tok-ro": {"id": "ops-ro", "workspaces": ["example"]},
+            "tok-ro": {"id": "ops-ro", "namespaces": ["example"]},
             "tok-ctx": {
                 "id": "ops-ctx",
-                "workspaces": ["example"],
+                "namespaces": ["example"],
                 "scopes": ["context:read", "context:write"],
                 "environments": ["stage"],
             },
             "tok-sr": {
                 "id": "ops-sr",
-                "workspaces": ["sample"],
+                "namespaces": ["sample"],
                 "scopes": ["context:read", "context:write"],
                 "environments": ["stage"],
             },
         }
     )
     with TestClient(create_app(isolated_dsn, principals, workers=2, queued=2)) as client:
-        # RO token may use workspace routes; empty pointer → no_active 404 is fine.
+        # RO token may use namespace routes; empty pointer → no_active 404 is fine.
         active = client.get(
-            "/v1/workspaces/example/active",
+            "/v1/namespaces/example/active",
             headers={"Authorization": "Bearer tok-ro"},
         )
         assert active.status_code in (200, 404)
         denied = client.get(
-            "/v1/workspaces/example/environments/stage/context",
+            "/v1/namespaces/example/environments/stage/context",
             headers={"Authorization": "Bearer tok-ro"},
         )
         assert denied.status_code == 403
         assert denied.json()["error"]["code"] == "scope_forbidden"
 
         r0 = client.get(
-            "/v1/workspaces/example/environments/stage/context",
+            "/v1/namespaces/example/environments/stage/context",
             headers={"Authorization": "Bearer tok-ctx"},
         )
         assert r0.status_code == 200
         rev = r0.json()["revision"]
         put = client.put(
-            "/v1/workspaces/example/environments/stage/context",
+            "/v1/namespaces/example/environments/stage/context",
             headers={"Authorization": "Bearer tok-ctx"},
             json={
                 "expected_revision": rev,
@@ -210,37 +210,37 @@ def test_http_context_scopes_fail_closed_and_isolation(isolated_dsn: str) -> Non
         assert put.status_code == 200
         assert put.json()["revision"] == rev + 1
         conflict = client.put(
-            "/v1/workspaces/example/environments/stage/context",
+            "/v1/namespaces/example/environments/stage/context",
             headers={"Authorization": "Bearer tok-ctx"},
             json={"expected_revision": rev, "body": {"goal": "stale"}, "evidence": []},
         )
         assert conflict.status_code == 409
         assert conflict.json()["error"]["code"] == "context_conflict"
         bad_env = client.get(
-            "/v1/workspaces/example/environments/prod/context",
+            "/v1/namespaces/example/environments/prod/context",
             headers={"Authorization": "Bearer tok-ctx"},
         )
         assert bad_env.status_code == 403
         assert bad_env.json()["error"]["code"] == "environment_forbidden"
         cross = client.get(
-            "/v1/workspaces/example/environments/stage/context",
+            "/v1/namespaces/example/environments/stage/context",
             headers={"Authorization": "Bearer tok-sr"},
         )
         assert cross.status_code == 403
-        assert cross.json()["error"]["code"] == "workspace_forbidden"
+        assert cross.json()["error"]["code"] == "namespace_forbidden"
         assert client.get(
-            "/v1/workspaces/example/environments/stage/context"
+            "/v1/namespaces/example/environments/stage/context"
         ).status_code == 401
 
 
 def test_context_edit_does_not_change_corpus_pointer(isolated_dsn: str) -> None:
     store = Store(isolated_dsn)
     store.init()
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     store.migrate_operational_context()
     with store.connect() as conn:
         before = conn.execute(
-            "SELECT active_corpus_id, previous_corpus_id FROM workspace_pointer WHERE workspace_id=%s",
+            "SELECT active_corpus_id, previous_corpus_id FROM namespace_pointer WHERE namespace_id=%s",
             ("example",),
         ).fetchone()
         corpora_n_before = conn.execute("SELECT count(*) AS n FROM corpora").fetchone()["n"]
@@ -254,7 +254,7 @@ def test_context_edit_does_not_change_corpus_pointer(isolated_dsn: str) -> None:
     )
     with store.connect() as conn:
         after = conn.execute(
-            "SELECT active_corpus_id, previous_corpus_id FROM workspace_pointer WHERE workspace_id=%s",
+            "SELECT active_corpus_id, previous_corpus_id FROM namespace_pointer WHERE namespace_id=%s",
             ("example",),
         ).fetchone()
         corpora_n_after = conn.execute("SELECT count(*) AS n FROM corpora").fetchone()["n"]

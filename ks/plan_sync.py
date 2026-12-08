@@ -1,11 +1,13 @@
-"""Git-authored project plan synchronization for a CTX workspace."""
+"""Git-authored project plan synchronization for a CTX namespace."""
 
 from __future__ import annotations
+
+from contextlib import nullcontext
 
 import hashlib
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 
 from psycopg.types.json import Json
 
@@ -15,32 +17,32 @@ from ks.tasks import TaskBoard, integer, strings, text
 
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS workspace_plan_state (
-    workspace_id TEXT PRIMARY KEY REFERENCES workspaces(workspace_id),
+CREATE TABLE IF NOT EXISTS namespace_plan_state (
+    namespace_id TEXT PRIMARY KEY REFERENCES namespaces(namespace_id),
     revision INT NOT NULL,
     content_sha TEXT NOT NULL,
     source JSONB NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
-CREATE TABLE IF NOT EXISTS workspace_plan_bindings (
-    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+CREATE TABLE IF NOT EXISTS namespace_plan_bindings (
+    namespace_id TEXT NOT NULL REFERENCES namespaces(namespace_id),
     source_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('milestone','task')),
     object_id TEXT NOT NULL,
     source_hash TEXT NOT NULL,
-    PRIMARY KEY (workspace_id, source_id),
-    UNIQUE (workspace_id, object_id)
+    PRIMARY KEY (namespace_id, source_id),
+    UNIQUE (namespace_id, object_id)
 );
-CREATE TABLE IF NOT EXISTS workspace_plan_imports (
-    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+CREATE TABLE IF NOT EXISTS namespace_plan_imports (
+    namespace_id TEXT NOT NULL REFERENCES namespaces(namespace_id),
     revision INT NOT NULL,
     content_sha TEXT NOT NULL,
     source JSONB NOT NULL,
     actor TEXT NOT NULL,
     receipt JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (workspace_id, revision),
-    UNIQUE (workspace_id, content_sha)
+    PRIMARY KEY (namespace_id, revision),
+    UNIQUE (namespace_id, content_sha)
 );
 """
 
@@ -71,24 +73,27 @@ class PlanSync:
         self.store = store
         self.board = TaskBoard(store)
 
-    def migrate(self) -> dict[str, Any]:
-        with self.store.connect() as conn:
-            if not self.store._has_workspace_schema(conn):
-                raise KsError("unbound_workspace", "migrate_workspaces required first")
+    def migrate(self, plan_sources: Iterable[dict[str, Any]] = (), *, connection=None) -> dict[str, Any]:
+        from ks.migrate_namespace import migrate_plan_replay
+
+        with (nullcontext(connection) if connection is not None else self.store.connect()) as conn:
+            if not self.store._has_namespace_schema(conn):
+                raise KsError("unbound_namespace", "migrate_namespaces required first")
             conn.execute(SCHEMA)
+            migrate_plan_replay(conn, plan_sources)
         return {"ok": True, "applied": True}
 
     @staticmethod
-    def validate(raw: Any, *, workspace: str | None = None) -> dict[str, Any]:
-        fields = {"schema_version", "workspace", "source", "milestones", "tasks"}
+    def validate(raw: Any, *, namespace: str | None = None) -> dict[str, Any]:
+        fields = {"schema_version", "namespace", "source", "milestones", "tasks"}
         if isinstance(raw, dict) and "feature_freeze" in raw:
             fields.add("feature_freeze")
         raw = _keys(raw, fields, "plan")
         if raw["schema_version"] != 1:
             raise KsError("invalid_request", "schema_version must be 1")
-        ws = text(raw["workspace"], "workspace", 128)
-        if workspace is not None and ws != workspace:
-            raise KsError("invalid_request", "plan workspace does not match request path")
+        ws = text(raw["namespace"], "namespace", 128)
+        if namespace is not None and ws != namespace:
+            raise KsError("invalid_request", "plan namespace does not match request path")
         source = _keys(raw["source"], {"project", "path"}, "source")
         source = {
             "project": text(source["project"], "source.project", 256),
@@ -162,7 +167,7 @@ class PlanSync:
         for node in graph:
             visit(node)
 
-        normalized = {"schema_version": 1, "workspace": ws, "source": source,
+        normalized = {"schema_version": 1, "namespace": ws, "source": source,
                       "milestones": milestones, "tasks": tasks}
         if "feature_freeze" in raw:
             freeze = _keys(raw["feature_freeze"], {"active", "decision_id", "allowed_tasks"}, "feature_freeze")
@@ -180,21 +185,21 @@ class PlanSync:
             }
         return normalized
 
-    def _state(self, conn, workspace: str) -> dict[str, Any]:
+    def _state(self, conn, namespace: str) -> dict[str, Any]:
         row = conn.execute(
             """SELECT s.revision,s.content_sha,s.source,i.receipt->'feature_freeze' AS feature_freeze
-            FROM workspace_plan_state s LEFT JOIN workspace_plan_imports i
-            ON s.workspace_id=i.workspace_id AND s.revision=i.revision WHERE s.workspace_id=%s""",
-            (workspace,),
+            FROM namespace_plan_state s LEFT JOIN namespace_plan_imports i
+            ON s.namespace_id=i.namespace_id AND s.revision=i.revision WHERE s.namespace_id=%s""",
+            (namespace,),
         ).fetchone()
         if row is None:
             return {"revision": 0, "content_sha": None, "source": None}
         return {key: value for key, value in row.items() if key != "feature_freeze" or value is not None}
 
-    def _bindings(self, conn, workspace: str) -> dict[str, dict[str, Any]]:
+    def _bindings(self, conn, namespace: str) -> dict[str, dict[str, Any]]:
         rows = conn.execute(
-            "SELECT source_id,kind,object_id,source_hash FROM workspace_plan_bindings WHERE workspace_id=%s",
-            (workspace,),
+            "SELECT source_id,kind,object_id,source_hash FROM namespace_plan_bindings WHERE namespace_id=%s",
+            (namespace,),
         ).fetchall()
         return {row["source_id"]: dict(row) for row in rows}
 
@@ -205,9 +210,9 @@ class PlanSync:
             raise KsError("invalid_request", "source_commit must be a full lowercase Git SHA")
         return {**plan["source"], "commit_sha": source_commit}
 
-    def _diff(self, conn, workspace: str, plan: dict[str, Any], source_commit: str) -> dict[str, Any]:
-        state = self._state(conn, workspace)
-        bindings = self._bindings(conn, workspace)
+    def _diff(self, conn, namespace: str, plan: dict[str, Any], source_commit: str) -> dict[str, Any]:
+        state = self._state(conn, namespace)
+        bindings = self._bindings(conn, namespace)
         incoming = {x["id"]: ("milestone", x) for x in plan["milestones"]}
         incoming.update({x["id"]: ("task", x) for x in plan["tasks"]})
         actions: list[dict[str, str]] = []
@@ -225,7 +230,7 @@ class PlanSync:
             if binding["source_hash"] == _hash(item):
                 continue
             if kind == "task":
-                task = self.board._task(conn, workspace, binding["object_id"])
+                task = self.board._task(conn, namespace, binding["object_id"])
                 if task["status"] not in {"backlog", "ready"}:
                     conflicts.append({"id": source_id, "reason": f"active_status:{task['status']}"})
                     continue
@@ -236,16 +241,16 @@ class PlanSync:
             conflicts.append({"id": "feature_freeze", "reason": "explicit_decision_required"})
         if freeze and freeze != current:
             if conn.execute(
-                """SELECT 1 FROM workspace_plan_imports WHERE workspace_id=%s
+                """SELECT 1 FROM namespace_plan_imports WHERE namespace_id=%s
                 AND receipt->'feature_freeze'->>'decision_id'=%s LIMIT 1""",
-                (workspace, freeze["decision_id"]),
+                (namespace, freeze["decision_id"]),
             ).fetchone():
                 conflicts.append({"id": "feature_freeze", "reason": "decision_id_already_used"})
         if freeze and freeze["active"]:
             active_tasks = conn.execute(
-                """SELECT id,body->>'plan_source_id' AS source_id FROM workspace_tasks
-                WHERE workspace_id=%s AND body->>'status' IN ('in_progress','review') ORDER BY id""",
-                (workspace,),
+                """SELECT id,body->>'plan_source_id' AS source_id FROM namespace_tasks
+                WHERE namespace_id=%s AND body->>'status' IN ('in_progress','review') ORDER BY id""",
+                (namespace,),
             ).fetchall()
             for task in active_tasks:
                 if task["source_id"] not in freeze["allowed_tasks"]:
@@ -256,33 +261,42 @@ class PlanSync:
             preview["feature_freeze"] = freeze
         return preview
 
-    def preview(self, workspace: str, raw: Any, *, source_commit: str) -> dict[str, Any]:
-        plan = self.validate(raw, workspace=workspace)
-        with self.store.connect() as conn:
-            self.board._workspace(conn, workspace)
-            return {"ok": True, "preview": self._diff(conn, workspace, plan, source_commit)}
+    @staticmethod
+    def _receipt(conn, namespace: str, replay_sha: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            "SELECT receipt, content_sha FROM namespace_plan_imports WHERE namespace_id=%s AND replay_sha=%s",
+            (namespace, replay_sha),
+        ).fetchone()
+        return row
 
-    def apply(self, workspace: str, raw: Any, *, expected_revision: int,
+    def preview(self, namespace: str, raw: Any, *, source_commit: str) -> dict[str, Any]:
+        plan = self.validate(raw, namespace=namespace)
+        with self.store.connect() as conn:
+            self.board._namespace(conn, namespace)
+            result = self._diff(conn, namespace, plan, source_commit)
+            replay = self._receipt(conn, namespace, result["content_sha"])
+            if replay:
+                result["content_sha"] = replay["content_sha"]
+            return {"ok": True, "preview": result}
+
+    def apply(self, namespace: str, raw: Any, *, expected_revision: int,
               source_commit: str, actor: str) -> dict[str, Any]:
-        plan = self.validate(raw, workspace=workspace)
+        plan = self.validate(raw, namespace=namespace)
         source = self._source(plan, source_commit)
         expected_revision = integer(expected_revision, "expected_revision", 0, 2147483647)
         content_sha = _hash(plan)
         with self.store.connect() as conn:
-            self.board._workspace(conn, workspace, write=True)
-            replay = conn.execute(
-                "SELECT receipt FROM workspace_plan_imports WHERE workspace_id=%s AND content_sha=%s",
-                (workspace, content_sha),
-            ).fetchone()
+            self.board._namespace(conn, namespace, write=True)
+            replay = self._receipt(conn, namespace, content_sha)
             if replay:
                 return {**replay["receipt"], "replayed": True}
-            diff = self._diff(conn, workspace, plan, source_commit)
+            diff = self._diff(conn, namespace, plan, source_commit)
             if diff["revision"] != expected_revision:
                 raise KsError("plan_conflict", "reread preview before apply")
             if diff["conflicts"]:
                 first = diff["conflicts"][0]
                 raise KsError("plan_conflict", f"{first['id']}: {first['reason']}")
-            bindings = self._bindings(conn, workspace)
+            bindings = self._bindings(conn, namespace)
             milestones = {m["id"]: m for m in plan["milestones"]}
             tasks = {t["id"]: t for t in plan["tasks"]}
             changed = {a["id"]: a for a in diff["actions"]}
@@ -293,19 +307,19 @@ class PlanSync:
                 object_id = bindings.get(source_id, {}).get("object_id") or "milestone-" + source_id
                 body = {k: item[k] for k in ("title", "goal", "position")}
                 row = conn.execute(
-                    "SELECT version FROM task_milestones WHERE workspace_id=%s AND id=%s",
-                    (workspace, object_id),
+                    "SELECT version FROM task_milestones WHERE namespace_id=%s AND id=%s",
+                    (namespace, object_id),
                 ).fetchone()
                 version = 1 if row is None else row["version"] + 1
                 conn.execute(
-                    """INSERT INTO task_milestones(workspace_id,id,version,body) VALUES (%s,%s,%s,%s)
-                    ON CONFLICT (workspace_id,id) DO UPDATE SET version=EXCLUDED.version,body=EXCLUDED.body""",
-                    (workspace, object_id, version, Json(body)),
+                    """INSERT INTO task_milestones(namespace_id,id,version,body) VALUES (%s,%s,%s,%s)
+                    ON CONFLICT (namespace_id,id) DO UPDATE SET version=EXCLUDED.version,body=EXCLUDED.body""",
+                    (namespace, object_id, version, Json(body)),
                 )
                 conn.execute(
-                    """INSERT INTO workspace_plan_bindings VALUES (%s,%s,'milestone',%s,%s)
-                    ON CONFLICT (workspace_id,source_id) DO UPDATE SET source_hash=EXCLUDED.source_hash""",
-                    (workspace, source_id, object_id, _hash(item)),
+                    """INSERT INTO namespace_plan_bindings VALUES (%s,%s,'milestone',%s,%s)
+                    ON CONFLICT (namespace_id,source_id) DO UPDATE SET source_hash=EXCLUDED.source_hash""",
+                    (namespace, source_id, object_id, _hash(item)),
                 )
 
             for source_id, item in tasks.items():
@@ -314,7 +328,7 @@ class PlanSync:
                 object_id = bindings.get(source_id, {}).get("object_id") or "task-" + source_id
                 existing = None
                 if source_id in bindings:
-                    existing = self.board._task(conn, workspace, object_id)
+                    existing = self.board._task(conn, namespace, object_id)
                 task = existing or {
                     "id": object_id, "version": 0, "status": "backlog",
                     "assignee": None, "agent_id": None, "blocker": None,
@@ -328,46 +342,46 @@ class PlanSync:
                     repositories=item["repositories"], plan_source_id=source_id,
                     plan_content_sha=content_sha,
                 )
-                self.board._save(conn, workspace, task, actor, "plan_import")
+                self.board._save(conn, namespace, task, actor, "plan_import")
                 conn.execute(
-                    """INSERT INTO workspace_plan_bindings VALUES (%s,%s,'task',%s,%s)
-                    ON CONFLICT (workspace_id,source_id) DO UPDATE SET source_hash=EXCLUDED.source_hash""",
-                    (workspace, source_id, object_id, _hash(item)),
+                    """INSERT INTO namespace_plan_bindings VALUES (%s,%s,'task',%s,%s)
+                    ON CONFLICT (namespace_id,source_id) DO UPDATE SET source_hash=EXCLUDED.source_hash""",
+                    (namespace, source_id, object_id, _hash(item)),
                 )
 
             revision = expected_revision + 1
-            receipt = {"ok": True, "workspace": workspace, "revision": revision,
+            receipt = {"ok": True, "namespace": namespace, "revision": revision,
                        "content_sha": content_sha, "source": source,
                        "actions": diff["actions"], "replayed": False}
             if "feature_freeze" in plan:
                 receipt["feature_freeze"] = plan["feature_freeze"]
             conn.execute(
-                """INSERT INTO workspace_plan_state(workspace_id,revision,content_sha,source)
-                VALUES (%s,%s,%s,%s) ON CONFLICT (workspace_id) DO UPDATE SET
+                """INSERT INTO namespace_plan_state(namespace_id,revision,content_sha,source)
+                VALUES (%s,%s,%s,%s) ON CONFLICT (namespace_id) DO UPDATE SET
                 revision=EXCLUDED.revision,content_sha=EXCLUDED.content_sha,source=EXCLUDED.source,
                 updated_at=clock_timestamp()""",
-                (workspace, revision, content_sha, Json(source)),
+                (namespace, revision, content_sha, Json(source)),
             )
             conn.execute(
-                """INSERT INTO workspace_plan_imports
-                (workspace_id,revision,content_sha,source,actor,receipt)
-                VALUES (%s,%s,%s,%s,%s,%s)""",
-                (workspace, revision, content_sha, Json(source), actor, Json(receipt)),
+                """INSERT INTO namespace_plan_imports
+                (namespace_id,revision,content_sha,source,actor,receipt,replay_sha)
+                VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                (namespace, revision, content_sha, Json(source), actor, Json(receipt), content_sha),
             )
             return receipt
 
-    def provenance(self, workspace: str) -> dict[str, Any]:
+    def provenance(self, namespace: str) -> dict[str, Any]:
         with self.store.connect() as conn:
-            self.board._workspace(conn, workspace)
-            return self._state(conn, workspace)
+            self.board._namespace(conn, namespace)
+            return self._state(conn, namespace)
 
-    def status(self, workspace: str) -> dict[str, Any]:
+    def status(self, namespace: str) -> dict[str, Any]:
         with self.store.connect() as conn:
-            self.board._workspace(conn, workspace)
-            state = self._state(conn, workspace)
-            bindings = self._bindings(conn, workspace)
+            self.board._namespace(conn, namespace)
+            state = self._state(conn, namespace)
+            bindings = self._bindings(conn, namespace)
             task_bindings = {b["object_id"]: sid for sid, b in bindings.items() if b["kind"] == "task"}
-            tasks = self.board.list(workspace, limit=200)["tasks"]
-            return {"ok": True, "workspace": workspace, "plan": state,
-                    "roadmap": self.board.roadmap(workspace)["milestones"],
+            tasks = self.board.list(namespace, limit=200)["tasks"]
+            return {"ok": True, "namespace": namespace, "plan": state,
+                    "roadmap": self.board.roadmap(namespace)["milestones"],
                     "tasks": [{"source_id": task_bindings.get(t["id"]), **t} for t in tasks]}

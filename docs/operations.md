@@ -40,6 +40,26 @@ fixtures. A deployment's backup schedule, recovery objectives and availability
 targets are operator decisions.
 [PostgreSQL storage and indexes](postgresql.md)
 
+## Upgrade to namespaces
+
+Before upgrading from an earlier release, verify a PostgreSQL backup and stop API, corpus jobs and other clients that write to the database. Keep a copy of the old application and access configuration for rollback. With the new package installed and `KS_PG_DSN` set to the intended database, run:
+
+```sh
+python -m ks.migrate_ops --tasks
+```
+
+The migration preserves IDs, pointers, task history and revisions. For a database with previous Git plan imports, add `--plan-sources plans.json`. Build the JSON array from the original Git revisions. Each entry contains the `source` object from `workspace_plan_imports` (or `namespace_plan_imports` if the schema was already renamed) and a `plan` object parsed from the YAML at that source's `project`, `commit_sha` and `path`. Keep the bundle private. A missing or mismatched plan rolls back the database migration. Existing receipts keep their recorded hashes and revisions.
+
+Back up each client's saved session directory and run this command before starting the new client.
+
+```sh
+python -m ks.migrate_ops --session-dir ~/.ks/sessions
+```
+
+This converts the stored selector and preserves session IDs, revisions, notes and context. After an error, check the state before retrying. If a database failure requires restoring the backup, restore the matching application and configuration before reopening writes.
+
+Update principal JSON from `workspaces` to `namespaces`, the CLI flag to `--namespace`, and any `KS_WORKSPACE` selector to `KS_NAMESPACE`. HTTP uses `/v1/namespaces/`, the `namespace` request field and the `X-KS-Namespace` header. Plan and manifest files use the `namespace` key. Update proxy routes and clients before reopening traffic. Verify the same active corpus and citation, reading tasks and context, and HTTP 403 when requesting another namespace's corpus. [API specification](openapi/v1.yaml)
+
 ## Signals and failure handling
 
 | Signal | What it means |

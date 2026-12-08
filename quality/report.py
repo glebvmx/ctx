@@ -102,9 +102,9 @@ def replay(data):
             ("gate", ("id", "title", "status")), ("next", ("id", "title", "status")),
             ("release", ("id", "title", "status")),
             ("source", ("path", "chunk_id", "citation", "digest", "text")),
-            ("isolation", ("workspace", "path", "cross_workspace_http")),
+            ("isolation", ("namespace", "path", "cross_namespace_http")),
         )},
-        "workspace": data["workspace"], "blocker": data["blocker"],
+        "namespace": data["namespace"], "blocker": data["blocker"],
     }
 
 
@@ -385,10 +385,12 @@ def showcase(records, lang):
         status=value(data["task"], "status", lang), task_id=value(data["task"], "id"),
         description=recorded_field(data["task"], "description", lang), blocker=recorded_field(data, "blocker", lang),
         release=recorded_field(data["release"], "title", lang), gate=recorded_field(data["gate"], "title", lang),
-        next_task=recorded_field(data["next"], "title", lang), workspace=value(data, "workspace"),
+        next_task=recorded_field(data["next"], "title", lang),
+        namespace=value(data, "namespace" if "namespace" in data else "workspace"),
         source_text=value(source, "text"), source_url=f"{REPO_URL}/blob/{item['tag']}/{escape(path)}#L1-L3",
         tag=item["tag"], citation=value(source, "citation"), digest=value(source, "digest"),
-        http=value(data["isolation"], "cross_workspace_http"))
+        http=value(data["isolation"], "cross_namespace_http" if "cross_namespace_http" in data["isolation"]
+                   else "cross_workspace_http"))
 
 
 def documentation(tags, lang):

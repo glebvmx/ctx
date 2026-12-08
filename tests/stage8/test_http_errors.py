@@ -26,8 +26,8 @@ def _envelope(resp) -> None:
 
 def test_validation_and_limits_use_envelope(isolated_dsn: str, tmp_path) -> None:
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    a = _corpus(isolated_dsn, tmp_path / "lim", "lim", workspace_id="example")
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    a = _corpus(isolated_dsn, tmp_path / "lim", "lim", namespace_id="example")
     store.set_gates(a["corpus_id"], passed=True)
     store.promote(a["corpus_id"])
     auth = {"Authorization": "Bearer tok-kvm"}
@@ -68,22 +68,22 @@ def test_validation_and_limits_use_envelope(isolated_dsn: str, tmp_path) -> None
 
 def test_unexpected_error_is_internal(isolated_dsn: str, tmp_path) -> None:
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    a = _corpus(isolated_dsn, tmp_path / "boom", "boom", workspace_id="example")
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    a = _corpus(isolated_dsn, tmp_path / "boom", "boom", namespace_id="example")
     store.set_gates(a["corpus_id"], passed=True)
     store.promote(a["corpus_id"])
     principals = PrincipalStore.from_plain(
-        {"tok-kvm": {"id": "ops-kvm", "workspaces": ["example"]}}
+        {"tok-kvm": {"id": "ops-kvm", "namespaces": ["example"]}}
     )
     app = create_app(isolated_dsn, principals)
 
-    def boom(_workspace: str) -> dict:
+    def boom(_namespace: str) -> dict:
         raise RuntimeError("secret internals")
 
-    app.state.store.resolve_active_for_workspace = boom  # type: ignore[method-assign]
+    app.state.store.resolve_active_for_namespace = boom  # type: ignore[method-assign]
     with TestClient(app) as client:
         resp = client.get(
-            "/v1/workspaces/example/active",
+            "/v1/namespaces/example/active",
             headers={"Authorization": "Bearer tok-kvm"},
         )
     assert resp.status_code == 500
@@ -94,12 +94,12 @@ def test_unexpected_error_is_internal(isolated_dsn: str, tmp_path) -> None:
 
 def test_active_timeout_has_request_id(isolated_dsn: str, tmp_path) -> None:
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
-    a = _corpus(isolated_dsn, tmp_path / "t", "t", workspace_id="example")
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
+    a = _corpus(isolated_dsn, tmp_path / "t", "t", namespace_id="example")
     store.set_gates(a["corpus_id"], passed=True)
     store.promote(a["corpus_id"])
     principals = PrincipalStore.from_plain(
-        {"tok-kvm": {"id": "ops-kvm", "workspaces": ["example"]}}
+        {"tok-kvm": {"id": "ops-kvm", "namespaces": ["example"]}}
     )
     app = create_app(
         isolated_dsn,
@@ -110,14 +110,14 @@ def test_active_timeout_has_request_id(isolated_dsn: str, tmp_path) -> None:
         statement_timeout_ms=5000,
     )
 
-    def slow(_workspace: str) -> dict:
+    def slow(_namespace: str) -> dict:
         time.sleep(0.4)
         return {"ok": True, "corpus_id": a["corpus_id"]}
 
-    app.state.store.resolve_active_for_workspace = slow  # type: ignore[method-assign]
+    app.state.store.resolve_active_for_namespace = slow  # type: ignore[method-assign]
     with TestClient(app) as client:
         resp = client.get(
-            "/v1/workspaces/example/active",
+            "/v1/namespaces/example/active",
             headers={"Authorization": "Bearer tok-kvm"},
         )
         assert resp.status_code == 504
@@ -129,15 +129,15 @@ def test_active_timeout_has_request_id(isolated_dsn: str, tmp_path) -> None:
         assert app.state.pool.in_flight == 0
 
 
-def test_only_workspace_plan_imports_accept_large_posts() -> None:
-    principals = PrincipalStore.from_plain({"test-token": {"id": "test", "workspaces": ["sample"]}})
+def test_only_namespace_plan_imports_accept_large_posts() -> None:
+    principals = PrincipalStore.from_plain({"test-token": {"id": "test", "namespaces": ["sample"]}})
     headers = {"Content-Type": "application/json"}
     # Valid JSON with missing fields reaches validation without accessing the DB.
     at_limit = b" " * (PLAN_BODY_MAX_BYTES - 2) + b"{}"
     over_default = b" " * (BODY_MAX_BYTES - 1) + b"{}"
     with TestClient(create_app("dbname=unused", principals)) as client:
         for route in ("preview", "apply"):
-            url = "/v1/workspaces/sample/plan/" + route
+            url = "/v1/namespaces/sample/plan/" + route
             assert client.post(url, content=at_limit, headers=headers).status_code == 400
             assert client.post(url, content=at_limit + b" ", headers=headers).status_code == 413
             assert client.request("GET", url, content=over_default).status_code == 413

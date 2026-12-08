@@ -2,7 +2,7 @@
 
 [Русский](ru/architecture.md)
 
-This guide describes the public v0.1.2 implementation. CTX is a Python service
+CTX is a Python service
 with a FastAPI HTTP API, a CLI, a read-only Web Dashboard and a PostgreSQL
 database. An agent can recover a project's tasks and operational context and
 retrieve line-level citations from a pinned Git corpus in a new session.
@@ -30,9 +30,9 @@ release isolation, operational signals and a real delivery incident.
    namespace's active pointer changes during a session.
 
 Implementation references for this release.
-[Importer](https://github.com/glebvmx/ctx/blob/v0.1.2/ks/import_corpus.py) ·
-[HTTP API](https://github.com/glebvmx/ctx/blob/v0.1.2/ks/http_app.py) ·
-[OpenAPI specification](https://github.com/glebvmx/ctx/blob/v0.1.2/docs/openapi/v1.yaml)
+[Importer](../ks/import_corpus.py) ·
+[HTTP API](../ks/http_app.py) ·
+[OpenAPI specification](openapi/v1.yaml)
 
 ## State and evidence
 
@@ -50,13 +50,13 @@ independent documentation task can start immediately. The recorded run uses a
 fresh process and verifies sources over HTTP. The client renders a
 deterministic summary from the API responses.
 
-<a name="workspaces-and-access"></a>
+<a name="namespaces-and-access"></a>
 
 ## Namespaces and access
 
 A namespace groups corpora, tasks and operational context. The HTTP API calls
-it a `workspace`, the PostgreSQL schema uses `workspace_id`, and the CLI takes
-`--workspace`.
+it a `namespace`, the PostgreSQL schema uses `namespace_id`, and the CLI takes
+`--namespace`.
 
 Server-configured bearer principals bind requests to namespace grants. Task
 and context routes also check operation scopes, and operational context checks

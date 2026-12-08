@@ -1,4 +1,4 @@
-"""Separate database so workspace/context DDL cannot change session tests."""
+"""Separate database so namespace/context DDL cannot change session tests."""
 
 from __future__ import annotations
 
