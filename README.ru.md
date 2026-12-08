@@ -4,32 +4,31 @@
 
 CTX помогает агенту начать новую сессию и продолжить работу с того места, где остановилась команда. Агент может прочитать задачи, увидеть зависимости и проверить инженерное решение по строкам конкретного Git-коммита. API и PostgreSQL работают на вашей инфраструктуре.
 
-## Почему заблокирован релиз?
+## Что происходит при отключении сетевого диска в Linux?
 
-В карточке задачи написано, что воркер сразу повторяет запрос после сбоя. Агент находит более свежую запись: воркер уже выдерживает паузу **30 секунд**.
+**У устройства NBD несколько соединений с сервером. По каким из них драйвер отправит команду отключения?**
 
-Выпуск ждёт проверки переключения при отказе. Пока она не пройдена, можно независимо обновить инструкцию дежурного. В записи прогона откройте **Open task → Read the engineering record** и сверьте вывод с исходным текстом.
+> При отключении Linux отправляет команду NBD_CMD_DISC по всем настроенным соединениям.
 
-[Открыть запись прогона](https://glebvmx.github.io/ctx/#task) · [Посмотреть исходную запись](examples/engineering-workflow/retry-policy.txt) · [Как устроен сценарий](examples/engineering-workflow/run.py)
+Это записанный ответ Gemini 3.8 Flash. CTX нашёл в исходниках Linux 6.12.113 пять фрагментов и передал модели их текст с номерами строк. В строке 1335 драйвер задаёт тип команды, а в строках 1341–1346 перебирает соединения и вызывает отправку. [Открыть строки в Linux stable](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346) · [Посмотреть запись и хеши](examples/linux-stable/record.json)
 
-## Запуск с нуля
+## Повторить поиск локально
 
-Пример проверен на теге `v0.1.2`. Понадобятся Git, Python 3.10 или новее, модуль venv, Docker и доступ к PyPI. Данные проекта синтетические. Поиск выполняет настоящий PostgreSQL 16. Ключ языковой модели для примера не нужен.
+В checkout с этим примером нужны Python 3.10+, Git, Docker, доступ к GitHub и PyPI. Команды ниже устанавливают CTX, запускают одноразовый PostgreSQL и заново проверяют, какой фрагмент подтверждает ответ. Ключ модели нужен только для генерации нового ответа.
 
 ```sh
-git clone --branch v0.1.2 --single-branch https://github.com/glebvmx/ctx.git
-cd ctx
-docker run --rm -d --name ctx-demo-db \
-  -e POSTGRES_PASSWORD=ctx-demo -e POSTGRES_DB=ctx_demo \
-  -p 127.0.0.1:55432:5432 postgres:16-alpine
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install '.[server]'
-KS_PG_DSN=postgresql://postgres:ctx-demo@127.0.0.1:55432/ctx_demo \
-  python examples/engineering-workflow/run.py
+python -m pip install .
+docker run --rm -d --name ctx-linux-db -e POSTGRES_PASSWORD=demo \
+  -e POSTGRES_DB=ctx_linux -p 127.0.0.1:55432:5432 postgres:16-alpine
+until docker exec ctx-linux-db pg_isready -h 127.0.0.1 -U postgres -d ctx_linux >/dev/null; do sleep 1; done
+KS_PG_DSN=postgresql://postgres:demo@127.0.0.1:55432/ctx_linux \
+  python examples/linux-stable/run.py verify
+docker stop ctx-linux-db
 ```
 
-В выводе найдите `Release acceptance requires the failover rehearsal.`, ссылку на `retry-policy.txt:1-3` и строку `Other workspace: HTTP 403`. Последняя показывает, что клиент другого рабочего пространства получил отказ при обращении к этому корпусу. Чтобы удалить демонстрационную БД, выполните `docker stop ctx-demo-db`. Для повторного запуска создайте новый контейнер.
+[Генерация нового ответа через OpenRouter](examples/linux-stable/README.md) · [Исторический пример с задачами из v0.1.2](https://glebvmx.github.io/ctx/docs/)
 
 ## Как устроен CTX
 

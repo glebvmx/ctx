@@ -4,11 +4,13 @@
 
 CTX gives a new agent session access to project tasks, decisions and their sources. You host the API and PostgreSQL. Each search result points to lines in a specific Git commit.
 
-## Engineering Memory in Action
+## Ask CTX about Linux stable
 
-**Why is the worker release blocked?** The task card says the retry delay is missing. A newer engineering record confirms that the worker already waits 30 seconds. The release is waiting for a failover rehearsal. The operator runbook can be updated today.
+**When a Linux network block device disconnects, does the driver notify every connection?**
 
-[Open the task and inspect the evidence](https://glebvmx.github.io/ctx/#task) · [Run the example locally](https://glebvmx.github.io/ctx/docs/) · [Read the example code](examples/engineering-workflow/run.py)
+> When disconnecting, Linux sends the NBD_CMD_DISC command across all configured connections.
+
+Gemini 3.8 Flash generated this answer from five passages retrieved by CTX from Linux 6.12.113. Follow the citation to see the command assignment and the send loop. [Read the cited lines](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346) · [Inspect the recording](examples/linux-stable/record.json) · [Repeat the retrieval locally](examples/linux-stable/README.md)
 
 ## Architecture and operations
 
@@ -29,12 +31,7 @@ flowchart LR
 
 ## Releases and contributions
 
-Choose a [tagged release](https://github.com/glebvmx/ctx/releases/latest) for installation. The public `main` branch shows the v0.1.2 source and current project guides. To reproduce this example, clone that tag and follow the [PostgreSQL quick start](https://glebvmx.github.io/ctx/docs/).
-
-```sh
-git clone --branch v0.1.2 --single-branch https://github.com/glebvmx/ctx.git
-cd ctx
-```
+Choose a [tagged release](https://github.com/glebvmx/ctx/releases/latest) for the application. The Linux walkthrough in this branch uses the v0.1.2 engine. Its recording and verification script were added after that tag. The [v0.1.2 quick start](https://glebvmx.github.io/ctx/docs/) exercises the original task workflow.
 
 Each protected release tag publishes a filtered source snapshot. GitHub Actions tests its public SHA. The [quality dashboard](https://glebvmx.github.io/ctx/quality/) links each attempt to its run. [Release pipeline](docs/ci.md) · [Test methodology](docs/test-methodology.md)
 
