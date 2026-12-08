@@ -8,30 +8,25 @@ What happens when a Linux Network Block Device (NBD) with multiple connections d
 
 ## Verify the recording
 
-Use the checkout that contains this example, Git, Python 3.10+, Docker and access to GitHub and PyPI. The script uses the same PostgreSQL import, full-text search and fragment reads as the public CTX package. Only the two allowlisted source files are indexed. Git downloads the pinned commit and trees with a blob filter. The upstream kernel and model weights are not bundled.
+Use a CTX release checkout containing this example, Git, Python 3.10+, Bash, Docker and access to GitHub, PyPI and Docker Hub. The script uses the same PostgreSQL import, full-text search and fragment reads as the public CTX package. Only the two allowlisted source files are indexed. Git fetches the pinned commit and trees with a blob filter.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-docker run --rm -d --name ctx-linux-db -e POSTGRES_PASSWORD=demo \
-  -e POSTGRES_DB=ctx_linux -p 127.0.0.1:55432:5432 postgres:16-alpine
-until docker exec ctx-linux-db pg_isready -h 127.0.0.1 -U postgres -d ctx_linux >/dev/null; do sleep 1; done
-export KS_PG_DSN=postgresql://postgres:demo@127.0.0.1:55432/ctx_linux
-python examples/linux-stable/run.py verify
-docker stop ctx-linux-db
+python3 -m venv .venv &&
+  . .venv/bin/activate &&
+  python -m pip install . &&
+  bash examples/linux-stable/replay.sh
 ```
 
-The answer and citation URL are printed after verification. CTX runs the recorded lexical query over both files, checks each returned passage against its pinned Git blob and reproduces the ordered evidence hashes. It checks that the cited lines contain the request command, connection loop and send call. A reader can follow the link to assess the interpretation. The replay checks recorded output; regeneration may produce different wording or a different citation range.
+The answer and citation URL are printed after verification. CTX runs the recorded lexical query over both files, checks each returned passage against its pinned Git blob and reproduces the ordered evidence hashes. It checks that the cited lines contain the request command, connection loop and send call. The bundled replay also checks the fingerprint of the reviewed bilingual answer and its model metadata.
 
 ## Generate another answer
 
-Start a fresh demonstration database as above. Store your OpenRouter key in a private file outside the checkout. The recording step sends the question, instructions and retrieved public source passages to OpenRouter. The optional model argument accepts an OpenRouter model ID; provider pricing and availability depend on your choice.
+Store your OpenRouter key in a private file outside the checkout. The command starts a fresh demonstration database and sends the question, instructions and retrieved public source passages to OpenRouter. CTX checks the command and connection scope returned in structured fields. Use the source link to review how the model expressed those facts in each language. The optional model argument accepts an OpenRouter model ID.
 
 ```sh
-python examples/linux-stable/run.py record \
+bash examples/linux-stable/replay.sh record \
   --key-file /path/to/openrouter-key --model google/gemini-3.8-flash \
   --record-file ./local-linux-answer.json
 ```
 
-Use a new output filename for each recording. For retrieval alone, run `python examples/linux-stable/run.py retrieve` on a fresh demonstration database. Each mode accepts `--source /path/to/linux` to reuse an existing local Git repository containing the pinned commit. [Upstream Linux stable](https://github.com/gregkh/linux) · [OpenRouter](https://openrouter.ai/docs/quickstart)
+Use a new output filename for each recording. Run `bash examples/linux-stable/replay.sh verify --record-file ./local-linux-answer.json` to verify the retrieved passages, citation and structured fields of your recording. For retrieval alone, pass `retrieve`. Each mode accepts `--source /path/to/linux` to reuse a local Git repository containing the pinned commit. [Upstream Linux stable](https://github.com/gregkh/linux) · [OpenRouter](https://openrouter.ai/docs/quickstart)

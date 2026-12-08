@@ -14,21 +14,18 @@ CTX помогает агенту начать новую сессию и про
 
 ## Повторить поиск локально
 
-В checkout с этим примером нужны Python 3.10+, Git, Docker, доступ к GitHub и PyPI. Команды ниже устанавливают CTX, запускают одноразовый PostgreSQL и заново проверяют, какой фрагмент подтверждает ответ. Ключ модели нужен только для генерации нового ответа.
+Нужны Python 3.10+, Git, Bash, Docker и доступ к GitHub, PyPI и Docker Hub. Команды устанавливают CTX, запускают одноразовый PostgreSQL и заново проверяют, какой фрагмент подтверждает ответ. Ключ модели нужен только для генерации нового ответа.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-docker run --rm -d --name ctx-linux-db -e POSTGRES_PASSWORD=demo \
-  -e POSTGRES_DB=ctx_linux -p 127.0.0.1:55432:5432 postgres:16-alpine
-until docker exec ctx-linux-db pg_isready -h 127.0.0.1 -U postgres -d ctx_linux >/dev/null; do sleep 1; done
-KS_PG_DSN=postgresql://postgres:demo@127.0.0.1:55432/ctx_linux \
-  python examples/linux-stable/run.py verify
-docker stop ctx-linux-db
+git clone --branch v0.1.3 --single-branch https://github.com/glebvmx/ctx.git &&
+  cd ctx &&
+  python3 -m venv .venv &&
+  . .venv/bin/activate &&
+  python -m pip install . &&
+  bash examples/linux-stable/replay.sh
 ```
 
-[Генерация нового ответа через OpenRouter](examples/linux-stable/README.md) · [Исторический пример с задачами из v0.1.2](https://glebvmx.github.io/ctx/docs/)
+[Генерация нового ответа через OpenRouter](examples/linux-stable/README.md) · [Пример с задачами из v0.1.2](https://github.com/glebvmx/ctx/blob/v0.1.2/README.md#quick-start)
 
 ## Как устроен CTX
 
