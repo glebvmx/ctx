@@ -4,6 +4,8 @@
 
 CTX gives a new agent session access to project tasks, decisions and their sources. You host the API and PostgreSQL. Each search result points to lines in a specific Git commit.
 
+Namespaces group corpora, tasks and operational context. The API and CLI use the term `workspace`.
+
 ## Why CTX exists
 
 CTX originated from a practical engineering need: maintaining continuity across AI-assisted development sessions.

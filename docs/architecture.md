@@ -21,13 +21,13 @@ release isolation, operational signals and a real delivery incident.
    and content hash.
 3. A new corpus starts as a candidate. The example verifies every chunk against
    its stored blob, marks the gates passed and promotes the candidate with an
-   expected active corpus value. The workspace pointer records the active and
+   expected active corpus value. The namespace pointer records the active and
    previous corpora. Promotion and rollback update state transactionally.
-4. An HTTP client resolves the workspace's active ID and pins that concrete
+4. An HTTP client resolves the namespace's active corpus ID and pins that concrete
    `corpus_id` for search. `POST /v1/search` returns ranked citations and chunk
    IDs. `GET /v1/corpora/{corpus_id}/chunks/{chunk_id}` returns the cited text and
    hash for verification. Explicit pins keep the evidence stable if the
-   workspace's active pointer changes during a session.
+   namespace's active pointer changes during a session.
 
 Implementation references for this release.
 [Importer](https://github.com/glebvmx/ctx/blob/v0.1.2/ks/import_corpus.py) ·
@@ -39,7 +39,7 @@ Implementation references for this release.
 Task state and history live beside the corpus. The task board records a version
 and an event for each change. Updates check the expected version. A prerequisite
 must be done before the board considers a dependent task eligible to claim.
-Operational context is stored by workspace and environment with a current
+Operational context is stored by namespace and environment with a current
 revision, revision history and explicit evidence references. An agent can read
 these alongside the corpus to distinguish a stale task description from newer
 evidence and a still-open release gate.
@@ -50,17 +50,22 @@ independent documentation task can start immediately. The recorded run uses a
 fresh process and verifies sources over HTTP. The client renders a
 deterministic summary from the API responses.
 
-## Workspaces and access
+<a name="workspaces-and-access"></a>
 
-The API calls namespaces **workspaces**. Server-configured bearer principals
-bind requests to workspace grants. Task and context routes also check operation
-scopes, and operational context checks environment grants. Search and chunk
-reads check corpus ownership in the resolved workspace. Dashboard access
-maps provider IDs to explicit read-only workspace grants. GitLab and GitHub
-account IDs are evaluated in separate grant maps.
+## Namespaces and access
+
+A namespace groups corpora, tasks and operational context. The HTTP API calls
+it a `workspace`, the PostgreSQL schema uses `workspace_id`, and the CLI takes
+`--workspace`.
+
+Server-configured bearer principals bind requests to namespace grants. Task
+and context routes also check operation scopes, and operational context checks
+environment grants. Search and chunk reads check corpus ownership in the
+resolved namespace. Dashboard access maps provider IDs to explicit read-only
+namespace grants. GitLab and GitHub account IDs are evaluated in separate grant maps.
 
 These checks enforce boundaries at the application layer. A deployment shares
-one PostgreSQL service across its workspaces. Administrative import tools use
+one PostgreSQL service across its namespaces. Administrative import tools use
 trusted database access. CTX supplies retrieval and citations for an agent to
 use. Model execution, embeddings and semantic ranking are outside this
 release's runtime.
