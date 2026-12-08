@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
         ("verify", "Search and verify a citation"),
         ("sources", "List source pins and search capabilities"),
         ("task", "Read and manage tasks"),
-        ("roadmap", "Read the workspace roadmap"),
+        ("roadmap", "Read the namespace roadmap"),
         ("plan", "Validate and synchronize Git plans"),
         ("debug", "Inspect local CTX request logs"),
         ("version", "Print the installed client version as JSON"),

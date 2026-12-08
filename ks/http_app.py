@@ -16,7 +16,7 @@ from typing import Any, Optional
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from psycopg import OperationalError
 from psycopg.errors import QueryCanceled
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -28,8 +28,8 @@ from ks.http_auth import (
     SCOPE_CONTEXT_WRITE,
     PrincipalStore,
     allow_environment,
-    allow_workspace,
-    bind_requested_workspace,
+    allow_namespace,
+    bind_requested_namespace,
     require_scope,
 )
 from ks.http_errors import envelope, from_ks, request_id_of, validation_detail
@@ -49,7 +49,7 @@ from ks.http_limits import (
     SEARCH_TIMEOUT_S,
     STATEMENT_TIMEOUT_MS,
     SYMBOL_MAX,
-    WORKSPACE_MAX,
+    NAMESPACE_MAX,
 )
 from ks.http_observability import (
     METHODS,
@@ -68,13 +68,15 @@ BIND_LOCAL = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
 class SearchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     corpus_id: str = Field(min_length=1, max_length=CORPUS_ID_MAX)
     q: str = Field(default="", max_length=Q_MAX)
     mode: str = Field(default="fts", max_length=16)
     limit: int = Field(default=8, ge=1, le=SEARCH_LIMIT_MAX)
     symbol: str = Field(default="", max_length=SYMBOL_MAX)
     path: str = Field(default="", max_length=PATH_MAX)
-    workspace: Optional[str] = Field(default=None, max_length=WORKSPACE_MAX)
+    namespace: Optional[str] = Field(default=None, max_length=NAMESPACE_MAX)
 
 
 class ContextPutBody(BaseModel):
@@ -163,6 +165,8 @@ def create_app(
     app.state.search_timeout_s = timeout_s
 
     async def dispatch(request: Request, call_next):  # type: ignore[no-untyped-def]
+        if "x-ks-workspace" in request.headers or "workspace" in request.query_params:
+            return envelope(request, "invalid_request", "use namespace")
         cl = request.headers.get("content-length")
         if cl:
             try:
@@ -170,7 +174,7 @@ def create_app(
             except ValueError:
                 return envelope(request, "invalid_request", "content-length")
             plan_import = request.method == "POST" and re.fullmatch(
-                r"/v1/workspaces/[^/]+/plan/(?:preview|apply)", request.url.path
+                r"/v1/namespaces/[^/]+/plan/(?:preview|apply)", request.url.path
             )
             if n > (PLAN_BODY_MAX_BYTES if plan_import else BODY_MAX_BYTES):
                 return envelope(request, "payload_too_large", "body")
@@ -262,36 +266,36 @@ def create_app(
             raise KsError("not_ready") from exc
         return {"ok": True, "status": "ready", "request_id": request_id_of(request)}
 
-    @app.get("/v1/workspaces/{workspace}/active")
-    async def workspace_active(
+    @app.get("/v1/namespaces/{namespace}/active")
+    async def namespace_active(
         request: Request,
-        workspace: str,
+        namespace: str,
         authorization: Optional[str] = Header(default=None),
-        x_ks_workspace: Optional[str] = Header(default=None),
+        x_ks_namespace: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
-        if len(workspace) > WORKSPACE_MAX:
-            raise KsError("invalid_request", "workspace")
+        if len(namespace) > NAMESPACE_MAX:
+            raise KsError("invalid_request", "namespace")
         princ = _principal(authorization)
-        env = {"KS_WORKSPACE": x_ks_workspace} if x_ks_workspace else None
-        bound = allow_workspace(
-            princ, path_workspace=workspace, json_workspace=None, client_environ=env
+        env = {"KS_NAMESPACE": x_ks_namespace} if x_ks_namespace else None
+        bound = allow_namespace(
+            princ, path_namespace=namespace, json_namespace=None, client_environ=env
         )
 
         def run() -> dict[str, Any]:
-            return store.resolve_active_for_workspace(bound)
+            return store.resolve_active_for_namespace(bound)
 
         out = await _work(run)
-        out["workspace"] = bound
+        out["namespace"] = bound
         out["request_id"] = request_id_of(request)
         return out
 
-    @app.get("/v1/workspaces/{workspace}/corpora/{corpus_id}/sources")
+    @app.get("/v1/namespaces/{namespace}/corpora/{corpus_id}/sources")
     async def corpus_sources(
-        request: Request, workspace: str, corpus_id: str,
+        request: Request, namespace: str, corpus_id: str,
         repository: Optional[str] = Query(default=None, min_length=1, max_length=PATH_MAX),
         authorization: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
-        bound = allow_workspace(_principal(authorization), path_workspace=workspace)
+        bound = allow_namespace(_principal(authorization), path_namespace=namespace)
         if len(corpus_id) > CORPUS_ID_MAX:
             raise KsError("invalid_request", "corpus_id")
         out = await _work(lambda: store.source_inventory(corpus_id, bound, repository))
@@ -303,22 +307,22 @@ def create_app(
         request: Request,
         body: SearchBody,
         authorization: Optional[str] = Header(default=None),
-        x_ks_workspace: Optional[str] = Header(default=None),
+        x_ks_namespace: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
         princ = _principal(authorization)
         if not body.corpus_id or body.corpus_id == "active":
             raise KsError("corpus_id_required")
-        env = {"KS_WORKSPACE": x_ks_workspace} if x_ks_workspace else None
-        bound = bind_requested_workspace(
+        env = {"KS_NAMESPACE": x_ks_namespace} if x_ks_namespace else None
+        bound = bind_requested_namespace(
             princ,
-            requested=body.workspace,
-            json_workspace=body.workspace,
+            requested=body.namespace,
+            json_namespace=body.namespace,
             client_environ=env,
         )
 
         def run() -> dict[str, Any]:
             with phase("corpus_check"):
-                store.require_corpus_in_workspace(body.corpus_id, bound)
+                store.require_corpus_in_namespace(body.corpus_id, bound)
             verified_pin(body.corpus_id)
             result = store.search(
                 corpus_id=body.corpus_id,
@@ -336,7 +340,7 @@ def create_app(
                     start_line=hit["start_line"],
                     end_line=hit["end_line"],
                 )
-            result["workspace"] = bound
+            result["namespace"] = bound
             return result
 
         observation = None
@@ -352,9 +356,9 @@ def create_app(
         request: Request,
         corpus_id: str,
         chunk_id: str,
-        workspace: Optional[str] = Query(default=None, max_length=WORKSPACE_MAX),
+        namespace: Optional[str] = Query(default=None, max_length=NAMESPACE_MAX),
         authorization: Optional[str] = Header(default=None),
-        x_ks_workspace: Optional[str] = Header(default=None),
+        x_ks_namespace: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
         if not corpus_id or corpus_id == "active" or len(corpus_id) > CORPUS_ID_MAX:
             raise KsError("corpus_id_required" if corpus_id == "active" else "invalid_request")
@@ -365,16 +369,16 @@ def create_app(
         span = loc["end_line"] - loc["start_line"] + 1
         if span > GET_MAX_LINES:
             raise KsError("invalid_range", f"range exceeds {GET_MAX_LINES} lines")
-        env = {"KS_WORKSPACE": x_ks_workspace} if x_ks_workspace else None
-        bound = bind_requested_workspace(
+        env = {"KS_NAMESPACE": x_ks_namespace} if x_ks_namespace else None
+        bound = bind_requested_namespace(
             princ,
-            requested=workspace,
-            json_workspace=None,
+            requested=namespace,
+            json_namespace=None,
             client_environ=env,
         )
 
         def run() -> dict[str, Any]:
-            store.require_corpus_in_workspace(corpus_id, bound)
+            store.require_corpus_in_namespace(corpus_id, bound)
             try:
                 out = store.get_fragment(
                     corpus_id=corpus_id,
@@ -389,29 +393,29 @@ def create_app(
                     raise KsError("unknown_chunk", chunk_id) from exc
                 raise
             out["chunk_id"] = chunk_id
-            out["workspace"] = bound
+            out["namespace"] = bound
             return out
 
         out = await _work(run)
         out["request_id"] = request_id_of(request)
         return out
 
-    @app.get("/v1/workspaces/{workspace}/environments/{environment}/context")
+    @app.get("/v1/namespaces/{namespace}/environments/{environment}/context")
     async def get_context(
         request: Request,
-        workspace: str,
+        namespace: str,
         environment: str,
         authorization: Optional[str] = Header(default=None),
-        x_ks_workspace: Optional[str] = Header(default=None),
+        x_ks_namespace: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
-        if len(workspace) > WORKSPACE_MAX:
-            raise KsError("invalid_request", "workspace")
+        if len(namespace) > NAMESPACE_MAX:
+            raise KsError("invalid_request", "namespace")
         princ = _principal(authorization)
         require_scope(princ, SCOPE_CONTEXT_READ)
         env_name = allow_environment(princ, environment)
-        env = {"KS_WORKSPACE": x_ks_workspace} if x_ks_workspace else None
-        bound = allow_workspace(
-            princ, path_workspace=workspace, json_workspace=None, client_environ=env
+        env = {"KS_NAMESPACE": x_ks_namespace} if x_ks_namespace else None
+        bound = allow_namespace(
+            princ, path_namespace=namespace, json_namespace=None, client_environ=env
         )
 
         def run() -> dict[str, Any]:
@@ -421,23 +425,23 @@ def create_app(
         out["request_id"] = request_id_of(request)
         return out
 
-    @app.put("/v1/workspaces/{workspace}/environments/{environment}/context")
+    @app.put("/v1/namespaces/{namespace}/environments/{environment}/context")
     async def put_context(
         request: Request,
-        workspace: str,
+        namespace: str,
         environment: str,
         body: ContextPutBody,
         authorization: Optional[str] = Header(default=None),
-        x_ks_workspace: Optional[str] = Header(default=None),
+        x_ks_namespace: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
-        if len(workspace) > WORKSPACE_MAX:
-            raise KsError("invalid_request", "workspace")
+        if len(namespace) > NAMESPACE_MAX:
+            raise KsError("invalid_request", "namespace")
         princ = _principal(authorization)
         require_scope(princ, SCOPE_CONTEXT_WRITE)
         env_name = allow_environment(princ, environment)
-        env = {"KS_WORKSPACE": x_ks_workspace} if x_ks_workspace else None
-        bound = allow_workspace(
-            princ, path_workspace=workspace, json_workspace=None, client_environ=env
+        env = {"KS_NAMESPACE": x_ks_namespace} if x_ks_namespace else None
+        bound = allow_namespace(
+            princ, path_namespace=namespace, json_namespace=None, client_environ=env
         )
 
         def run() -> dict[str, Any]:
@@ -454,23 +458,23 @@ def create_app(
         out["request_id"] = request_id_of(request)
         return out
 
-    @app.get("/v1/workspaces/{workspace}/environments/{environment}/context/revisions")
+    @app.get("/v1/namespaces/{namespace}/environments/{environment}/context/revisions")
     async def list_context_revisions(
         request: Request,
-        workspace: str,
+        namespace: str,
         environment: str,
         limit: int = Query(default=20, ge=1, le=100),
         authorization: Optional[str] = Header(default=None),
-        x_ks_workspace: Optional[str] = Header(default=None),
+        x_ks_namespace: Optional[str] = Header(default=None),
     ) -> dict[str, Any]:
-        if len(workspace) > WORKSPACE_MAX:
-            raise KsError("invalid_request", "workspace")
+        if len(namespace) > NAMESPACE_MAX:
+            raise KsError("invalid_request", "namespace")
         princ = _principal(authorization)
         require_scope(princ, SCOPE_CONTEXT_READ)
         env_name = allow_environment(princ, environment)
-        env = {"KS_WORKSPACE": x_ks_workspace} if x_ks_workspace else None
-        bound = allow_workspace(
-            princ, path_workspace=workspace, json_workspace=None, client_environ=env
+        env = {"KS_NAMESPACE": x_ks_namespace} if x_ks_namespace else None
+        bound = allow_namespace(
+            princ, path_namespace=namespace, json_namespace=None, client_environ=env
         )
 
         def run() -> dict[str, Any]:

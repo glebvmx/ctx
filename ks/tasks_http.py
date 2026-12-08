@@ -1,11 +1,11 @@
-"""HTTP task board, with workspace ACLs independent of corpus/environment access."""
+"""HTTP task board, with namespace ACLs independent of corpus/environment access."""
 
 from typing import Any, Literal
 
 from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from ks.http_auth import PrincipalStore, allow_workspace, require_scope
+from ks.http_auth import PrincipalStore, allow_namespace, require_scope
 from ks.http_errors import request_id_of
 from ks.plan_sync import PlanSync
 from ks.store import Store
@@ -50,15 +50,15 @@ class PlanPreview(StrictBody):
 
 
 def task_router(store: Store, principals: PrincipalStore, work) -> APIRouter:
-    router = APIRouter(prefix="/v1/workspaces/{workspace}")
+    router = APIRouter(prefix="/v1/namespaces/{namespace}")
     board = TaskBoard(store)
     plans = PlanSync(store)
 
-    def auth(workspace, authorization, header, scope):
+    def auth(namespace, authorization, header, scope):
         principal = principals.authenticate(authorization)
         require_scope(principal, scope)
-        allow_workspace(principal, path_workspace=workspace,
-                        client_environ={"KS_WORKSPACE": header} if header else None)
+        allow_namespace(principal, path_namespace=namespace,
+                        client_environ={"KS_NAMESPACE": header} if header else None)
         return principal.principal_id
 
     async def run(request, fn):
@@ -67,105 +67,105 @@ def task_router(store: Store, principals: PrincipalStore, work) -> APIRouter:
         return out
 
     @router.get("/tasks")
-    async def tasks(request: Request, workspace: str, status: str | None = None,
+    async def tasks(request: Request, namespace: str, status: str | None = None,
                     limit: int = Query(default=100, ge=1, le=200),
                     offset: int = Query(default=0, ge=0, le=1000000),
                     authorization: str | None = Header(default=None),
-                    x_ks_workspace: str | None = Header(default=None)):
-        auth(workspace, authorization, x_ks_workspace, "tasks:read")
-        return await run(request, lambda: board.list(workspace, status=status, limit=limit, offset=offset))
+                    x_ks_namespace: str | None = Header(default=None)):
+        auth(namespace, authorization, x_ks_namespace, "tasks:read")
+        return await run(request, lambda: board.list(namespace, status=status, limit=limit, offset=offset))
 
     @router.post("/tasks")
-    async def create(request: Request, workspace: str, body: dict[str, Any],
+    async def create(request: Request, namespace: str, body: dict[str, Any],
                      authorization: str | None = Header(default=None),
-                     x_ks_workspace: str | None = Header(default=None)):
-        actor = auth(workspace, authorization, x_ks_workspace, "tasks:write")
-        return await run(request, lambda: board.create(workspace, body, actor=actor))
+                     x_ks_namespace: str | None = Header(default=None)):
+        actor = auth(namespace, authorization, x_ks_namespace, "tasks:write")
+        return await run(request, lambda: board.create(namespace, body, actor=actor))
 
     @router.post("/tasks/claim")
-    async def claim(request: Request, workspace: str, body: Claim,
+    async def claim(request: Request, namespace: str, body: Claim,
                     authorization: str | None = Header(default=None),
-                    x_ks_workspace: str | None = Header(default=None)):
-        actor = auth(workspace, authorization, x_ks_workspace, "tasks:write")
-        return await run(request, lambda: board.claim(workspace, actor=actor, agent_id=body.agent_id))
+                    x_ks_namespace: str | None = Header(default=None)):
+        actor = auth(namespace, authorization, x_ks_namespace, "tasks:write")
+        return await run(request, lambda: board.claim(namespace, actor=actor, agent_id=body.agent_id))
 
     @router.get("/tasks/{task_id}")
-    async def get(request: Request, workspace: str, task_id: str, history: bool = False,
+    async def get(request: Request, namespace: str, task_id: str, history: bool = False,
                   authorization: str | None = Header(default=None),
-                  x_ks_workspace: str | None = Header(default=None)):
-        auth(workspace, authorization, x_ks_workspace, "tasks:read")
-        return await run(request, lambda: board.get(workspace, task_id, history=history))
+                  x_ks_namespace: str | None = Header(default=None)):
+        auth(namespace, authorization, x_ks_namespace, "tasks:read")
+        return await run(request, lambda: board.get(namespace, task_id, history=history))
 
     @router.patch("/tasks/{task_id}")
-    async def edit(request: Request, workspace: str, task_id: str, body: Edit,
+    async def edit(request: Request, namespace: str, task_id: str, body: Edit,
                    authorization: str | None = Header(default=None),
-                   x_ks_workspace: str | None = Header(default=None)):
-        actor = auth(workspace, authorization, x_ks_workspace, "tasks:write")
-        return await run(request, lambda: board.edit(workspace, task_id, body.fields,
+                   x_ks_namespace: str | None = Header(default=None)):
+        actor = auth(namespace, authorization, x_ks_namespace, "tasks:write")
+        return await run(request, lambda: board.edit(namespace, task_id, body.fields,
                                                     expected=body.expected_version, actor=actor))
 
     @router.post("/tasks/{task_id}/transitions")
-    async def transition(request: Request, workspace: str, task_id: str, body: Transition,
+    async def transition(request: Request, namespace: str, task_id: str, body: Transition,
                          authorization: str | None = Header(default=None),
-                         x_ks_workspace: str | None = Header(default=None)):
+                         x_ks_namespace: str | None = Header(default=None)):
         scope = "tasks:review" if body.action in {"complete", "reject"} else "tasks:write"
-        actor = auth(workspace, authorization, x_ks_workspace, scope)
+        actor = auth(namespace, authorization, x_ks_namespace, scope)
         return await run(request, lambda: board.transition(
-            workspace, task_id, expected=body.expected_version, actor=actor, agent_id=body.agent_id,
+            namespace, task_id, expected=body.expected_version, actor=actor, agent_id=body.agent_id,
             action=body.action, note=body.note, evidence=body.evidence, checks=body.checks))
 
     @router.post("/tasks/{task_id}/recover")
-    async def recover(request: Request, workspace: str, task_id: str, body: Recover,
+    async def recover(request: Request, namespace: str, task_id: str, body: Recover,
                       authorization: str | None = Header(default=None),
-                      x_ks_workspace: str | None = Header(default=None)):
-        actor = auth(workspace, authorization, x_ks_workspace, "tasks:recover")
+                      x_ks_namespace: str | None = Header(default=None)):
+        actor = auth(namespace, authorization, x_ks_namespace, "tasks:recover")
         return await run(request, lambda: board.recover(
-            workspace, task_id, expected=body.expected_version, actor=actor, note=body.note))
+            namespace, task_id, expected=body.expected_version, actor=actor, note=body.note))
 
     @router.get("/roadmap")
-    async def roadmap(request: Request, workspace: str,
+    async def roadmap(request: Request, namespace: str,
                       authorization: str | None = Header(default=None),
-                      x_ks_workspace: str | None = Header(default=None)):
-        auth(workspace, authorization, x_ks_workspace, "tasks:read")
-        return await run(request, lambda: board.roadmap(workspace))
+                      x_ks_namespace: str | None = Header(default=None)):
+        auth(namespace, authorization, x_ks_namespace, "tasks:read")
+        return await run(request, lambda: board.roadmap(namespace))
 
     @router.post("/roadmap")
-    async def milestone(request: Request, workspace: str, body: dict[str, Any],
+    async def milestone(request: Request, namespace: str, body: dict[str, Any],
                         authorization: str | None = Header(default=None),
-                        x_ks_workspace: str | None = Header(default=None)):
-        auth(workspace, authorization, x_ks_workspace, "tasks:write")
-        return await run(request, lambda: board.milestone(workspace, body))
+                        x_ks_namespace: str | None = Header(default=None)):
+        auth(namespace, authorization, x_ks_namespace, "tasks:write")
+        return await run(request, lambda: board.milestone(namespace, body))
 
     @router.put("/roadmap/{milestone_id}")
-    async def edit_milestone(request: Request, workspace: str, milestone_id: str, body: Edit,
+    async def edit_milestone(request: Request, namespace: str, milestone_id: str, body: Edit,
                              authorization: str | None = Header(default=None),
-                             x_ks_workspace: str | None = Header(default=None)):
-        auth(workspace, authorization, x_ks_workspace, "tasks:write")
+                             x_ks_namespace: str | None = Header(default=None)):
+        auth(namespace, authorization, x_ks_namespace, "tasks:write")
         return await run(request, lambda: board.milestone(
-            workspace, body.fields, milestone_id=milestone_id, expected=body.expected_version))
+            namespace, body.fields, milestone_id=milestone_id, expected=body.expected_version))
 
     @router.post("/plan/preview")
-    async def preview_plan(request: Request, workspace: str, body: PlanPreview,
+    async def preview_plan(request: Request, namespace: str, body: PlanPreview,
                            authorization: str | None = Header(default=None),
-                           x_ks_workspace: str | None = Header(default=None)):
-        auth(workspace, authorization, x_ks_workspace, "tasks:sync")
+                           x_ks_namespace: str | None = Header(default=None)):
+        auth(namespace, authorization, x_ks_namespace, "tasks:sync")
         return await run(request, lambda: plans.preview(
-            workspace, body.plan, source_commit=body.source_commit))
+            namespace, body.plan, source_commit=body.source_commit))
 
     @router.post("/plan/apply")
-    async def apply_plan(request: Request, workspace: str, body: PlanApply,
+    async def apply_plan(request: Request, namespace: str, body: PlanApply,
                          authorization: str | None = Header(default=None),
-                         x_ks_workspace: str | None = Header(default=None)):
-        actor = auth(workspace, authorization, x_ks_workspace, "tasks:sync")
+                         x_ks_namespace: str | None = Header(default=None)):
+        actor = auth(namespace, authorization, x_ks_namespace, "tasks:sync")
         return await run(request, lambda: plans.apply(
-            workspace, body.plan, expected_revision=body.expected_revision,
+            namespace, body.plan, expected_revision=body.expected_revision,
             source_commit=body.source_commit, actor=actor))
 
     @router.get("/plan/status")
-    async def plan_status(request: Request, workspace: str,
+    async def plan_status(request: Request, namespace: str,
                           authorization: str | None = Header(default=None),
-                          x_ks_workspace: str | None = Header(default=None)):
-        auth(workspace, authorization, x_ks_workspace, "tasks:read")
-        return await run(request, lambda: plans.status(workspace))
+                          x_ks_namespace: str | None = Header(default=None)):
+        auth(namespace, authorization, x_ks_namespace, "tasks:read")
+        return await run(request, lambda: plans.status(namespace))
 
     return router

@@ -32,9 +32,9 @@ GITLAB_LINK_LIST_MAX = 32
 _ABSENT = object()
 
 
-def default_session_path(workspace: str, environment: str, session_id: str | None = None) -> Path:
+def default_session_path(namespace: str, environment: str, session_id: str | None = None) -> Path:
     """Unique task path; the two-argument form names a legacy session."""
-    safe_ws = workspace.replace("/", "_")
+    safe_ws = namespace.replace("/", "_")
     suffix = f"-{session_id}" if session_id else ""
     return SESSION_DIR / f"{safe_ws}-{environment}{suffix}.json"
 
@@ -45,7 +45,7 @@ def load_session_file(path: Path) -> Session:
     if "session" in data:
         data = data["session"]
     return Session(
-        workspace=str(data["workspace"]),
+        namespace=str(data["namespace"]),
         environment=str(data["environment"]),
         base=str(data.get("base") or ""),
         revision=int(data["revision"]),
@@ -91,7 +91,7 @@ def _publish_json(dest: Path, payload: dict[str, Any], *, replace: bool = False)
 
 def save_session_file(session: Session, path: Path | None = None) -> Path:
     dest = path or session.local_path or default_session_path(
-        session.workspace, session.environment, session.session_id
+        session.namespace, session.environment, session.session_id
     )
     dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     payload = {
@@ -155,7 +155,7 @@ class BodyLimitError(ValueError):
 class Session:
     """In-memory task session. corpus_id is pinned for retrieval; not an ACL."""
 
-    workspace: str
+    namespace: str
     environment: str
     base: str
     revision: int
@@ -172,7 +172,7 @@ class Session:
     def to_dict(self) -> dict[str, Any]:
         return {
             "session_id": self.session_id,
-            "workspace": self.workspace,
+            "namespace": self.namespace,
             "environment": self.environment,
             "base": self.base,
             "revision": self.revision,
@@ -291,14 +291,14 @@ class ContextWorkflow:
         self,
         *,
         base: str,
-        workspace: str,
+        namespace: str,
         environment: str,
         token: str,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         retries: int = DEFAULT_RETRIES,
     ) -> None:
         self.base = base.rstrip("/")
-        self.workspace = workspace
+        self.namespace = namespace
         self.environment = environment
         self._token = token
         self.timeout_s = timeout_s
@@ -345,14 +345,14 @@ class ContextWorkflow:
     def read_context(self) -> dict[str, Any]:
         code, data = self._request(
             "GET",
-            f"/v1/workspaces/{self.workspace}/environments/{self.environment}/context",
+            f"/v1/namespaces/{self.namespace}/environments/{self.environment}/context",
         )
         if code != 200:
             raise RuntimeError(f"context read HTTP {code}: {(data.get('error') or {})}")
         return data
 
     def resolve_active(self) -> dict[str, Any]:
-        code, data = self._request("GET", f"/v1/workspaces/{self.workspace}/active")
+        code, data = self._request("GET", f"/v1/namespaces/{self.namespace}/active")
         if code == 404:
             return {"corpus_id": None, "previous_corpus_id": None, "empty": True}
         if code != 200:
@@ -368,7 +368,7 @@ class ContextWorkflow:
     ) -> dict[str, Any]:
         code, data = self._request(
             "PUT",
-            f"/v1/workspaces/{self.workspace}/environments/{self.environment}/context",
+            f"/v1/namespaces/{self.namespace}/environments/{self.environment}/context",
             {
                 "expected_revision": expected_revision,
                 "body": body,
@@ -398,7 +398,7 @@ class ContextWorkflow:
             "POST",
             "/v1/search",
             {
-                "workspace": self.workspace,
+                "namespace": self.namespace,
                 "corpus_id": corpus_id,
                 "q": q,
                 "mode": mode,
@@ -416,7 +416,7 @@ class ContextWorkflow:
             raise RuntimeError("chunk_id required")
         code, data = self._request(
             "GET",
-            f"/v1/corpora/{corpus_id}/chunks/{chunk_id}?workspace={self.workspace}",
+            f"/v1/corpora/{corpus_id}/chunks/{chunk_id}?namespace={self.namespace}",
         )
         if code != 200:
             raise RuntimeError(f"get chunk HTTP {code}: {(data.get('error') or {})}")
@@ -457,7 +457,7 @@ class ContextWorkflow:
         ctx = self.read_context()
         active = self.resolve_active()
         session = Session(
-            workspace=self.workspace,
+            namespace=self.namespace,
             environment=self.environment,
             base=self.base,
             revision=int(ctx.get("revision") or 0),
@@ -583,7 +583,7 @@ class ContextWorkflow:
         LOCAL_HANDOFF_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         operation_id = uuid.uuid4().hex
-        path = LOCAL_HANDOFF_DIR / f"{self.workspace.replace('/', '_')}-{self.environment}-{ts}-{operation_id}.json"
+        path = LOCAL_HANDOFF_DIR / f"{self.namespace.replace('/', '_')}-{self.environment}-{ts}-{operation_id}.json"
         payload: dict[str, Any] = {
             "operation_id": operation_id,
             "reason": reason,
@@ -616,7 +616,7 @@ def _workflow_from_args(args: argparse.Namespace) -> ContextWorkflow:
     )
     return ContextWorkflow(
         base=base,
-        workspace=args.workspace,
+        namespace=args.namespace,
         environment=args.environment,
         token=token,
         timeout_s=args.timeout_s,
@@ -627,7 +627,7 @@ def _workflow_from_args(args: argparse.Namespace) -> ContextWorkflow:
 def _session_path_for(args: argparse.Namespace) -> Path:
     if getattr(args, "session", None):
         return Path(args.session)
-    return default_session_path(args.workspace, args.environment)
+    return default_session_path(args.namespace, args.environment)
 
 
 def _print_finish_errors(session: Session, exc: Exception) -> int:
@@ -710,7 +710,7 @@ def _main(
             "Context is data (not permissions). Corpus pin is separate from context body."
         )
     )
-    p.add_argument("--workspace", default="example")
+    p.add_argument("--namespace", default="example")
     p.add_argument("--environment", choices=("prod", "stage", "dev"), required=True)
     p.add_argument("--base", default="")
     p.add_argument("--curl-config", default="")
@@ -774,7 +774,7 @@ def _main(
         if args.session and args.session.is_file():
             print(args.session.read_text(encoding="utf-8"))
             return 0
-        sp = default_session_path(args.workspace, args.environment)
+        sp = default_session_path(args.namespace, args.environment)
         pinned = None
         previous = None
         if sp.is_file():
@@ -847,9 +847,9 @@ def _main(
             return 2
 
     if args.cmd == "sources":
-        ws = urllib.parse.quote(wf.workspace, safe="")
+        ws = urllib.parse.quote(wf.namespace, safe="")
         pin = urllib.parse.quote(session.corpus_id, safe="")
-        route = f"/v1/workspaces/{ws}/corpora/{pin}/sources"
+        route = f"/v1/namespaces/{ws}/corpora/{pin}/sources"
         if args.repository:
             route += "?" + urllib.parse.urlencode({"repository": args.repository})
         try:

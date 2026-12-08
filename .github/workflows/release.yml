@@ -51,13 +51,16 @@ jobs:
           pg="$(pg_config --bindir)"
           data="$(mktemp -d "$RUNNER_TEMP/pg.XXXXXX")"
           trap '"$pg/pg_ctl" -D "$data" -m fast -w stop > /dev/null 2>&1 || true; rm -rf -- "$data"' EXIT
-          "$pg/initdb" --auth=trust --locale=C.UTF-8 --encoding=UTF8 -D "$data" > "$data/init.log" 2>&1
+          "$pg/initdb" --auth=trust --locale=C.UTF-8 --encoding=UTF8 -D "$data" > "$RUNNER_TEMP/postgres-init.log" 2>&1
           "$pg/pg_ctl" -D "$data" -l "$data/log" -o "-h 127.0.0.1 -p 55432 -k $data" -w start >/dev/null
           "$pg/createdb" -h 127.0.0.1 -p 55432 ctx_test
           "$pg/createdb" -h 127.0.0.1 -p 55432 ctx_demo
+          "$pg/createdb" -h 127.0.0.1 -p 55432 ctx_linux
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
           export CTX_INSTALLED_BIN="$RUNNER_TEMP/venv/bin/ctx"
           echo tests > "$quality/stage"
+          export CTX_V013_CHECKOUT="$RUNNER_TEMP/ctx-v013"
+          git -c credential.helper= clone --quiet --depth 1 --branch v0.1.3 https://github.com/glebvmx/ctx.git "$CTX_V013_CHECKOUT"
           tests=0
           KS_PG_DSN="postgresql://127.0.0.1:55432/ctx_test" python -m coverage run --source=ks \
             -m pytest -q --junitxml="$quality/junit.xml" > "$RUNNER_TEMP/tests.log" 2>&1 || tests=$?
@@ -71,8 +74,17 @@ jobs:
           else
             echo failed > "$quality/showcase"
           fi
+          linux=0
+          KS_PG_DSN="postgresql://127.0.0.1:55432/ctx_linux" python examples/linux-stable/run.py verify \
+            > "$RUNNER_TEMP/linux-rag.log" 2>&1 || linux=$?
+          if [ "$linux" -eq 0 ]; then
+            echo passed > "$quality/linux-rag"
+          else
+            echo failed > "$quality/linux-rag"
+            echo linux-rag > "$quality/stage"
+          fi
           if [ "$tests" -ne 0 ]; then echo tests > "$quality/stage"; fi
-          [ "$tests" -eq 0 ] && [ "$demo" -eq 0 ]
+          [ "$tests" -eq 0 ] && [ "$demo" -eq 0 ] && [ "$linux" -eq 0 ]
       - name: Dependency scan
         if: always() && steps.build.outcome == 'success'
         shell: bash
@@ -127,7 +139,7 @@ jobs:
         shell: bash
         run: |
           rm -rf -- "$RUNNER_TEMP/ctx" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/audit-venv" "$RUNNER_TEMP/quality"
-          rm -f -- "$RUNNER_TEMP/"{public-quality.json,build.log,tests.log,coverage.log,showcase.log,audit.log,audit-install.log,audit.json}
+          rm -f -- "$RUNNER_TEMP/"{public-quality.json,build.log,tests.log,coverage.log,showcase.log,linux-rag.log,audit.log,audit-install.log,audit.json,postgres-init.log}
   archive:
     needs: verify
     if: always() && github.repository == 'glebvmx/ctx' && github.ref_type == 'tag'

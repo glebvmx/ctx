@@ -6,10 +6,10 @@
 
 | Таблицы | Что в них хранится |
 | --- | --- |
-| `corpora`, `workspaces`, `workspace_pointer` | Манифесты и статусы корпусов, идентификаторы пространств имён, указатели на активный и предыдущий корпуса |
+| `corpora`, `namespaces`, `namespace_pointer` | Манифесты и статусы корпусов, идентификаторы пространств имён, указатели на активный и предыдущий корпуса |
 | `blobs` | Полный текст файла для каждого сочетания корпуса, репозитория, коммита и пути |
 | `chunks` | Доступные для поиска диапазоны строк, символы при их наличии, названия парсеров и хеши содержимого |
-| `workspace_tasks`, `task_events`, `task_milestones` | Состояние задач и вех, версии изменений и события |
+| `namespace_tasks`, `task_events`, `task_milestones` | Состояние задач и вех, версии изменений и события |
 | `operational_context_current`, `operational_context_revision` | Текущее состояние и история ревизий операционного контекста по пространствам имён и окружениям |
 
 Ключи позволяют однозначно определить и прочитать запись. Например, в первичный ключ фрагмента входят корпус, репозиторий, коммит, путь и диапазон строк. Составной первичный ключ события задачи включает пространство имён, задачу и версию.
@@ -19,9 +19,9 @@
 | `chunks_fts_gin` | GIN по `body_tsv` | Полнотекстовый поиск с оператором `@@` |
 | `chunks_symbol_idx` | B-tree по `(corpus_id, symbol)` | Поиск по точному имени символа |
 | `chunks_path_idx` | B-tree по `(corpus_id, path)` | Поиск по точному пути |
-| `corpora_one_active_per_workspace` | Уникальный B-tree по `workspace_id` для строк со статусом `active` | После миграции схемы пространств имён в каждом из них может быть активен только один корпус |
+| `corpora_one_active_per_namespace` | Уникальный B-tree по `namespace_id` для строк со статусом `active` | После миграции схемы пространств имён в каждом из них может быть активен только один корпус |
 
-Значение `body_tsv` вычисляется выражением `to_tsvector('simple', coalesce(body, ''))` и хранится в таблице. Каждый запрос ограничен конкретным корпусом. PostgreSQL отбирает кандидатов полнотекстовым поиском и вычисляет оценку `ts_rank`. Затем CTX оценивает, какая доля токенов запроса встречается в файле, учитывает путь и признаки идентичности источника и упорядочивает фрагменты. Публичная версия поддерживает поиск по тексту и точным значениям. Лексическая оценка определяет порядок выдачи. Эмбеддинги и pgvector для этого не требуются. [Схема и режимы поиска в v0.1.2](https://github.com/glebvmx/ctx/blob/v0.1.2/ks/store.py) · [Полнотекстовый поиск и ранжирование в v0.1.2](https://github.com/glebvmx/ctx/blob/v0.1.2/ks/fts.py) · [Индексы полнотекстового поиска в PostgreSQL 16](https://www.postgresql.org/docs/16/textsearch-indexes.html)
+Значение `body_tsv` вычисляется выражением `to_tsvector('simple', coalesce(body, ''))` и хранится в таблице. Каждый запрос ограничен конкретным корпусом. PostgreSQL отбирает кандидатов полнотекстовым поиском и вычисляет оценку `ts_rank`. Затем CTX оценивает, какая доля токенов запроса встречается в файле, учитывает путь и признаки идентичности источника и упорядочивает фрагменты. Публичная версия поддерживает поиск по тексту и точным значениям. Лексическая оценка определяет порядок выдачи. Эмбеддинги и pgvector для этого не требуются. [Схема и режимы поиска](../../ks/store.py) · [Полнотекстовый поиск и ранжирование](../../ks/fts.py) · [Индексы полнотекстового поиска в PostgreSQL 16](https://www.postgresql.org/docs/16/textsearch-indexes.html)
 
 ## Проверка индексов и плана запроса на демобазе
 
@@ -31,14 +31,14 @@
 SELECT tablename, indexname, indexdef
 FROM pg_indexes
 WHERE schemaname = 'public'
-  AND tablename IN ('chunks', 'corpora', 'workspace_tasks', 'task_events')
+  AND tablename IN ('chunks', 'corpora', 'namespace_tasks', 'task_events')
 ORDER BY tablename, indexname;
 
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT repository, commit_sha, path, start_line, end_line
 FROM chunks
 WHERE corpus_id = (
-    SELECT active_corpus_id FROM workspace_pointer WHERE workspace_id = 'example'
+    SELECT active_corpus_id FROM namespace_pointer WHERE namespace_id = 'example'
 )
   AND body_tsv @@ to_tsquery('simple', 'retry');
 ```

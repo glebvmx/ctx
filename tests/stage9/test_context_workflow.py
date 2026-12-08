@@ -35,7 +35,7 @@ def private_files(tmp_path, monkeypatch):
 def _wf() -> ContextWorkflow:
     return ContextWorkflow(
         base="https://example.test",
-        workspace="example",
+        namespace="example",
         environment="stage",
         token="test-token-not-real",
         retries=1,
@@ -120,7 +120,7 @@ def test_finish_auto_merges_non_overlapping_after_409() -> None:
     wf = _wf()
     base_body = {"progress": "p0", "next_action": "n0", "goal": "g"}
     session = Session(
-        workspace="example",
+        namespace="example",
         environment="stage",
         base=wf.base,
         revision=1,
@@ -152,7 +152,7 @@ def test_finish_same_field_conflict_no_put_over_remote() -> None:
     wf = _wf()
     base_body = {"progress": "p0", "next_action": "n0"}
     session = Session(
-        workspace="example",
+        namespace="example",
         environment="stage",
         base=wf.base,
         revision=1,
@@ -183,7 +183,7 @@ def test_finish_same_field_conflict_no_put_over_remote() -> None:
 def test_finish_bounded_retry_gives_up() -> None:
     wf = _wf()
     session = Session(
-        workspace="example",
+        namespace="example",
         environment="stage",
         base=wf.base,
         revision=1,
@@ -241,7 +241,7 @@ def test_session_persist_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         "ks.context_workflow.SESSION_DIR", tmp_path / "sessions"
     )
     session = Session(
-        workspace="example",
+        namespace="example",
         environment="stage",
         base="https://example.test",
         revision=9,
@@ -310,7 +310,7 @@ def test_failed_atomic_replace_keeps_readable_previous_session(monkeypatch):
 
 def test_legacy_session_reads_and_upgrades_atomically(tmp_path):
     path = tmp_path / "legacy.json"
-    path.write_text(json.dumps({"workspace": "example", "environment": "stage", "revision": 1, "body": {}}))
+    path.write_text(json.dumps({"namespace": "example", "environment": "stage", "revision": 1, "body": {}}))
     session = load_session_file(path)
     save_session_file(session, path)
     assert load_session_file(path).session_id == session.session_id
@@ -333,7 +333,7 @@ def test_crash_during_put_leaves_recoverable_intent(tmp_path):
 def test_refresh_context_keeps_pin() -> None:
     wf = _wf()
     session = Session(
-        workspace="example",
+        namespace="example",
         environment="stage",
         base=wf.base,
         revision=1,
@@ -370,7 +370,7 @@ def test_checkpoint_without_corpus(tmp_path, monkeypatch):
     wf = _wf()
     monkeypatch.setattr("ks.context_workflow._workflow_from_args", lambda args: wf)
     monkeypatch.setattr(wf, "put_context", lambda **kwargs: {"revision": 1, "body": kwargs["body"]})
-    session = Session(base=wf.base, workspace="example", environment="stage", revision=0, body={})
+    session = Session(base=wf.base, namespace="example", environment="stage", revision=0, body={})
     path = tmp_path / "empty.json"
     save_session_file(session, path)
     args = ["--environment", "stage"]
@@ -383,7 +383,7 @@ def test_russian_search_preserves_anchor_and_pin(tmp_path, monkeypatch, capsys):
     from ks.context_workflow import _main
 
     wf = _wf()
-    session = Session(base=wf.base, workspace="example", environment="stage",
+    session = Session(base=wf.base, namespace="example", environment="stage",
                       revision=0, body={}, corpus_id="ks-c-fixture")
     path = tmp_path / "ru.json"
     save_session_file(session, path)
@@ -407,7 +407,7 @@ def test_russian_translation_unavailable_reports_fallback(tmp_path, monkeypatch,
     from ks.context_workflow import _main
 
     wf = _wf()
-    session = Session(base=wf.base, workspace="example", environment="stage",
+    session = Session(base=wf.base, namespace="example", environment="stage",
                       revision=0, body={}, corpus_id="ks-c-fixture")
     path = tmp_path / "ru.json"
     save_session_file(session, path)
@@ -441,3 +441,32 @@ def test_russian_query_does_not_treat_preposition_as_kubernetes_term():
     with pytest.raises(TranslationUnavailable):
         prepare_ru_query("Проверка под нагрузкой")
     assert prepare_ru_query("Что делает планировщик для пода?") == ("scheduler pod", "glossary")
+
+
+def test_session_migration_preserves_data_and_detects_mixed_namespace(tmp_path):
+    from ks.migrate_namespace import migrate_sessions
+
+    legacy = tmp_path / "session.json"
+    payload = {
+        "session": {
+            "workspace": "sample",
+            "environment": "stage",
+            "revision": 12,
+            "session_id": "previous-session",
+            "body": {"progress": "keep this"},
+            "notes": ["evidence"],
+        }
+    }
+    legacy.write_text(json.dumps(payload))
+    conflict = tmp_path / "mixed.json"
+    conflict.write_text(json.dumps({"namespace": "other", "workspace": "sample"}))
+    with pytest.raises(ValueError, match="conflicting session namespace"):
+        migrate_sessions(tmp_path)
+    assert json.loads(legacy.read_bytes()) == payload
+    conflict.unlink()
+    assert migrate_sessions(tmp_path) == 1
+    assert migrate_sessions(tmp_path) == 0
+    expected = payload["session"]
+    expected["namespace"] = expected.pop("workspace")
+    assert json.loads(legacy.read_bytes()) == payload
+    assert load_session_file(legacy).session_id == "previous-session"

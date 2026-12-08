@@ -62,7 +62,9 @@ class DashboardConfig:
     def from_file(cls, path: str) -> DashboardConfig:
         try:
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
-            github = GitHubConfig.from_access(raw.pop("github_access")) if "github_access" in raw else None
+            github = None
+            if "github_access" in raw:
+                github = GitHubConfig.from_access(raw.pop("github_access"), raw.pop("github_credentials", None))
             gitlab = {"issuer", "client_id", "client_secret", "access"}
             if set(raw) not in ({"origin", "session_key"} | gitlab, {"origin", "session_key"}):
                 raise ValueError
@@ -76,10 +78,10 @@ class DashboardConfig:
             if not re.fullmatch(r"[0-9a-fA-F]{64}", raw["session_key"]):
                 raise ValueError
             access = {}
-            for user, workspaces in raw.get("access", {}).items():
-                if not re.fullmatch(r"[1-9][0-9]*", user) or not isinstance(workspaces, list):
+            for user, namespaces in raw.get("access", {}).items():
+                if not re.fullmatch(r"[1-9][0-9]*", user) or not isinstance(namespaces, list):
                     raise ValueError
-                allowed = frozenset(workspaces)
+                allowed = frozenset(namespaces)
                 if not allowed or any(not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", ws)
                                       for ws in allowed):
                     raise ValueError
@@ -97,19 +99,25 @@ class GitHubConfig:
     access: dict[int, frozenset[str]]
 
     @classmethod
-    def from_access(cls, raw: dict) -> GitHubConfig:
-        keys = ("CTX_GITHUB_CLIENT_ID", "CTX_GITHUB_CLIENT_SECRET")
-        client_id, secret = (os.environ.get(key, "").strip() for key in keys)
-        if not client_id or not secret or not isinstance(raw, dict):
+    def from_access(cls, raw: dict, credentials: dict | None = None) -> GitHubConfig:
+        if credentials is None:
+            client_id = os.environ.get("CTX_GITHUB_CLIENT_ID", "")
+            secret = os.environ.get("CTX_GITHUB_CLIENT_SECRET", "")
+        else:
+            if not isinstance(credentials, dict) or set(credentials) != {"client_id", "client_secret"}:
+                raise ValueError
+            client_id, secret = credentials["client_id"], credentials["client_secret"]
+        if not isinstance(raw, dict) or any(not isinstance(item, str) or not item.strip()
+                                            for item in (client_id, secret)):
             raise ValueError
         access = {}
-        for user, workspaces in raw.items():
-            if (not re.fullmatch(r"[1-9][0-9]*", user) or not isinstance(workspaces, list)
-                    or not workspaces or any(not isinstance(ws, str) or not re.fullmatch(
-                        r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", ws) for ws in workspaces)):
+        for user, namespaces in raw.items():
+            if (not re.fullmatch(r"[1-9][0-9]*", user) or not isinstance(namespaces, list)
+                    or not namespaces or any(not isinstance(ws, str) or not re.fullmatch(
+                        r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", ws) for ws in namespaces)):
                 raise ValueError
-            access[int(user)] = frozenset(workspaces)
-        return cls(client_id, secret, access)
+            access[int(user)] = frozenset(namespaces)
+        return cls(client_id.strip(), secret.strip(), access)
 
 
 def encode(value: bytes) -> str:
@@ -161,8 +169,12 @@ def secure(response: Response) -> Response:
     return response
 
 
-def page(content: str, status: int = 200) -> Response:
-    return secure(HTMLResponse(content, status_code=status))
+def page(content: str, status: int = 200, *, authenticated: bool = False) -> Response:
+    response = secure(HTMLResponse(content, status_code=status))
+    if authenticated:
+        # Preserve the browser's Origin on the logout form POST.
+        response.headers["Referrer-Policy"] = "same-origin"
+    return response
 
 
 def redirect(dest: str) -> Response:
@@ -340,7 +352,7 @@ def dashboard_router(store, config: DashboardConfig, work) -> APIRouter:
             if user is None:
                 response = page(notice("GitHub could not confirm your identity."), 401)
             elif not config.github.access.get(user):
-                response = page(notice("This account has no CTX workspace access."), 403)
+                response = page(notice("This account has no CTX namespace access."), 403)
             else:
                 response = redirect(claims["dest"])
                 cookie(response, SESSION_COOKIE,
@@ -362,7 +374,7 @@ def dashboard_router(store, config: DashboardConfig, work) -> APIRouter:
         if not (allowed := authorized(request)):
             return page(notice("Задачи CTX"))
         counts = await read(lambda: board.counts(allowed))
-        return counts if isinstance(counts, Response) else page(view.overview(allowed, counts))
+        return counts if isinstance(counts, Response) else page(view.overview(allowed, counts), authenticated=True)
 
     @router.get("/projects/{ws}")
     async def project(request: Request, ws: str, q: str = Query(default="", max_length=160),
@@ -382,7 +394,7 @@ def dashboard_router(store, config: DashboardConfig, work) -> APIRouter:
             return rows
         milestones, tasks = rows
         return page(view.project(ws, milestones, tasks[:PAGE_SIZE], q, status, milestone,
-                                 offset, PAGE_SIZE, len(tasks) > PAGE_SIZE))
+                                 offset, PAGE_SIZE, len(tasks) > PAGE_SIZE), authenticated=True)
 
     @router.get("/projects/{ws}/tasks/{task_id}")
     async def task(request: Request, ws: str, task_id: str):
@@ -392,6 +404,6 @@ def dashboard_router(store, config: DashboardConfig, work) -> APIRouter:
         if isinstance(data, Response):
             return data
         entry, source = data
-        return page(view.task(ws, entry["task"], entry["events"], source, config.issuer))
+        return page(view.task(ws, entry["task"], entry["events"], source, config.issuer), authenticated=True)
 
     return router

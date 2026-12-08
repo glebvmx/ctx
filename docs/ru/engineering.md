@@ -36,17 +36,17 @@ flowchart TD
 | --- | --- |
 | `chunks_fts_gin` | GIN по сохранённому `body_tsv` для полнотекстового условия `@@`. |
 | `chunks_path_idx`, `chunks_symbol_idx` | B-tree для точного поиска пути или символа в выбранном корпусе. |
-| `corpora_one_active_per_workspace` | Частичный уникальный индекс ограничивает пространство имён одним активным корпусом. |
-| `workspace_pointer` | Хранит идентификаторы активного и предыдущего корпусов. |
+| `corpora_one_active_per_namespace` | Частичный уникальный индекс ограничивает пространство имён одним активным корпусом. |
+| `namespace_pointer` | Хранит идентификаторы активного и предыдущего корпусов. |
 
-После [запуска примера задач v0.1.2](test-methodology.md#быстрый-запуск-сценария-с-задачами) оставьте контейнер включённым и откройте `psql` командой `docker exec -it ctx-demo-db psql -U postgres -d ctx_demo`. Запрос ниже показывает план одного этапа отбора фрагментов.
+После [запуска примера с задачами](test-methodology.md#быстрый-запуск-сценария-с-задачами) оставьте контейнер включённым и откройте `psql` командой `docker exec -it ctx-demo-db psql -U postgres -d ctx_demo`. Запрос ниже показывает план одного этапа отбора фрагментов.
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT path, start_line, end_line
 FROM chunks
 WHERE corpus_id = (
-    SELECT active_corpus_id FROM workspace_pointer WHERE workspace_id = 'example'
+    SELECT active_corpus_id FROM namespace_pointer WHERE namespace_id = 'example'
 )
 AND body_tsv @@ to_tsquery('simple', 'retry');
 ```

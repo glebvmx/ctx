@@ -115,7 +115,7 @@ def import_sources(
     sources: list[Source],
     *,
     notes: str = "",
-    workspace_id: str | None = None,
+    namespace_id: str | None = None,
     initialized_store: Store | None = None,
 ) -> dict[str, Any]:
     identity = source_identity(sources, notes)
@@ -129,19 +129,19 @@ def import_sources(
     elif store.dsn != dsn:
         raise KsError("invalid_request", "import store DSN mismatch")
     with store.connect() as conn:
-        if store._column_exists(conn, "workspace_plan_state", "source"):
+        if store._column_exists(conn, "namespace_plan_state", "source"):
             plan = conn.execute(
-                "SELECT source FROM workspace_plan_state WHERE workspace_id=%s",
-                (workspace_id or "example",),
+                "SELECT source FROM namespace_plan_state WHERE namespace_id=%s",
+                (namespace_id or "example",),
             ).fetchone()
             if plan and plan["source"].get("project") in {s.repository for s in sources}:
                 raise KsError("invalid_request", "own project code belongs in Git")
         existing = conn.execute(
-            "SELECT corpus_id, to_jsonb(corpora)->>'workspace_id' AS workspace_id FROM corpora WHERE corpus_id=%s", (corpus_id,)
+            "SELECT corpus_id, to_jsonb(corpora)->>'namespace_id' AS namespace_id FROM corpora WHERE corpus_id=%s", (corpus_id,)
         ).fetchone()
         if existing:
-            if (existing["workspace_id"] or "example") != (workspace_id or "example"):
-                raise KsError("workspace_forbidden", "corpus identity belongs to another workspace")
+            if (existing["namespace_id"] or "example") != (namespace_id or "example"):
+                raise KsError("namespace_forbidden", "corpus identity belongs to another namespace")
             conn.commit()
             return {
                 "ok": True,
@@ -152,17 +152,17 @@ def import_sources(
 
         try:
             conn.execute("BEGIN")
-            if store._column_exists(conn, "corpora", "workspace_id"):
-                ws = workspace_id or "example"
-                if store._has_workspace_schema(conn):
+            if store._column_exists(conn, "corpora", "namespace_id"):
+                ws = namespace_id or "example"
+                if store._has_namespace_schema(conn):
                     conn.execute(
-                        "INSERT INTO workspaces(workspace_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                        "INSERT INTO namespaces(namespace_id) VALUES (%s) ON CONFLICT DO NOTHING",
                         (ws,),
                     )
                     conn.execute(
                         """
-                        INSERT INTO workspace_pointer(
-                            workspace_id, active_corpus_id, previous_corpus_id
+                        INSERT INTO namespace_pointer(
+                            namespace_id, active_corpus_id, previous_corpus_id
                         ) VALUES (%s, NULL, NULL)
                         ON CONFLICT DO NOTHING
                         """,
@@ -171,15 +171,15 @@ def import_sources(
                 conn.execute(
                     """
                     INSERT INTO corpora(
-                        corpus_id, manifest_json, status, gates, workspace_id
+                        corpus_id, manifest_json, status, gates, namespace_id
                     )
                     VALUES (%s, %s, 'candidate', 'not_run', %s)
                     """,
                     (corpus_id, Json(manifest), ws),
                 )
             else:
-                if workspace_id and workspace_id != "example":
-                    raise KsError("invalid_request", "workspace schema migration required")
+                if namespace_id and namespace_id != "example":
+                    raise KsError("invalid_request", "namespace schema migration required")
                 conn.execute(
                     """
                     INSERT INTO corpora(corpus_id, manifest_json, status, gates)

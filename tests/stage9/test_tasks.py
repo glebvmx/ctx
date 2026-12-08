@@ -17,7 +17,7 @@ WS = "extra"
 @pytest.fixture
 def board(isolated_dsn):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     board = TaskBoard(store)
     board.migrate()
     return board
@@ -81,16 +81,16 @@ def test_recovery_fences_stale_owner_and_preserves_audit(board):
     assert next(e for e in events if e["action"] == "recover")["actor"] == "operator"
 
 
-def test_recovery_requires_scope_and_workspace(board):
+def test_recovery_requires_scope_and_namespace(board):
     ready(board)
     task = board.claim(WS, actor="engineer", agent_id="lost")["task"]
     principals = PrincipalStore.from_plain({
-        "writer": {"id": "engineer", "workspaces": [WS], "scopes": ["tasks:write"]},
-        "operator": {"id": "operator", "workspaces": [WS], "scopes": ["tasks:recover"]},
-        "foreign": {"id": "foreign", "workspaces": ["sample"], "scopes": ["tasks:recover"]},
+        "writer": {"id": "engineer", "namespaces": [WS], "scopes": ["tasks:write"]},
+        "operator": {"id": "operator", "namespaces": [WS], "scopes": ["tasks:recover"]},
+        "foreign": {"id": "foreign", "namespaces": ["sample"], "scopes": ["tasks:recover"]},
     })
     with TestClient(create_app(board.store.dsn, principals)) as client:
-        url = f"/v1/workspaces/{WS}/tasks/{task['id']}/recover"
+        url = f"/v1/namespaces/{WS}/tasks/{task['id']}/recover"
         body = {"expected_version": task["version"], "note": "lost executor stopped"}
         for token in ("writer", "foreign"):
             assert client.post(url, json=body, headers={"Authorization": "Bearer " + token}).status_code == 403
@@ -155,7 +155,7 @@ def test_dependencies_and_milestone_order(board):
     with pytest.raises(KsError, match="not_found"):
         create(board, depends_on=["unknown"])
     with pytest.raises(KsError, match="not_found"):
-        board.create("sample", {"title": "cross workspace", "depends_on": [prerequisite["id"]]}, actor="engineer")
+        board.create("sample", {"title": "cross namespace", "depends_on": [prerequisite["id"]]}, actor="engineer")
 
 
 def test_block_then_continue_and_explicit_unblock(board):
@@ -186,40 +186,40 @@ def test_migration_is_additive_and_idempotent(board):
     ready(board)
     before = board.list(WS)
     with board.store.connect() as conn:
-        conn.execute("""INSERT INTO corpora(corpus_id,manifest_json,status,gates,workspace_id)
+        conn.execute("""INSERT INTO corpora(corpus_id,manifest_json,status,gates,namespace_id)
         VALUES ('sentinel','{}','active','passed',%s)""", (WS,))
-        conn.execute("UPDATE workspace_pointer SET active_corpus_id='sentinel' WHERE workspace_id=%s", (WS,))
+        conn.execute("UPDATE namespace_pointer SET active_corpus_id='sentinel' WHERE namespace_id=%s", (WS,))
         conn.execute("INSERT INTO blobs VALUES ('sentinel','repo','sha','source.py','content',1)")
-        old = conn.execute("SELECT * FROM workspace_pointer ORDER BY workspace_id").fetchall()
+        old = conn.execute("SELECT * FROM namespace_pointer ORDER BY namespace_id").fetchall()
         old_corpora = conn.execute("SELECT * FROM corpora").fetchall()
         old_blobs = conn.execute("SELECT * FROM blobs").fetchall()
     board.migrate()
     board.migrate()
     assert board.list(WS) == before
     with board.store.connect() as conn:
-        assert conn.execute("SELECT * FROM workspace_pointer ORDER BY workspace_id").fetchall() == old
+        assert conn.execute("SELECT * FROM namespace_pointer ORDER BY namespace_id").fetchall() == old
         assert conn.execute("SELECT * FROM corpora").fetchall() == old_corpora
         assert conn.execute("SELECT * FROM blobs").fetchall() == old_blobs
 
 
 def test_http_auth_review_and_validation(board):
     principals = PrincipalStore.from_plain({
-        "old": {"id": "old", "workspaces": [WS], "scopes": ["context:read", "context:write"]},
-        "writer": {"id": "engineer", "workspaces": [WS], "scopes": ["tasks:read", "tasks:write"]},
-        "reader": {"id": "reader", "workspaces": [WS], "scopes": ["tasks:read"]},
-        "reviewer": {"id": "reviewer", "workspaces": [WS], "scopes": ["tasks:read", "tasks:review"]},
-        "other": {"id": "other", "workspaces": ["sample"], "scopes": ["tasks:read", "tasks:write"]},
+        "old": {"id": "old", "namespaces": [WS], "scopes": ["context:read", "context:write"]},
+        "writer": {"id": "engineer", "namespaces": [WS], "scopes": ["tasks:read", "tasks:write"]},
+        "reader": {"id": "reader", "namespaces": [WS], "scopes": ["tasks:read"]},
+        "reviewer": {"id": "reviewer", "namespaces": [WS], "scopes": ["tasks:read", "tasks:review"]},
+        "other": {"id": "other", "namespaces": ["sample"], "scopes": ["tasks:read", "tasks:write"]},
     })
-    path = f"/v1/workspaces/{WS}/tasks"
+    path = f"/v1/namespaces/{WS}/tasks"
     headers = lambda token: {"Authorization": "Bearer " + token}
     with TestClient(create_app(board.store.dsn, principals)) as client:
         assert client.get(path).status_code == 401
         assert client.get(path, headers=headers("old")).status_code == 403
         assert client.get(path, headers=headers("other")).status_code == 403
         assert client.post(path, json={"title": "no"}, headers=headers("reader")).status_code == 403
-        # Compatibility: X-KS-Workspace is ignored as a client label, never a grant.
-        assert client.get(path, headers={**headers("writer"), "X-KS-Workspace": "sample"}).status_code == 200
-        assert client.get("/v1/workspaces/sample/tasks", headers={**headers("writer"), "X-KS-Workspace": WS}).status_code == 403
+        # Compatibility: X-KS-Namespace is ignored as a client label, never a grant.
+        assert client.get(path, headers={**headers("writer"), "X-KS-Namespace": "sample"}).status_code == 200
+        assert client.get("/v1/namespaces/sample/tasks", headers={**headers("writer"), "X-KS-Namespace": WS}).status_code == 403
         invalid = client.post(path, json={"title": "t", "status": "done"}, headers=headers("writer"))
         assert invalid.status_code == 400
         task = client.post(path, json={"title": "contract", "description": "scope", "acceptance": ["pass"]}, headers=headers("writer")).json()["task"]
@@ -240,8 +240,8 @@ def test_http_auth_review_and_validation(board):
 
 
 def test_roadmap_edit_occ_and_http(board):
-    principal = PrincipalStore.from_plain({"t": {"id": "writer", "workspaces": [WS], "scopes": ["tasks:read", "tasks:write"]}})
-    path = f"/v1/workspaces/{WS}/roadmap"
+    principal = PrincipalStore.from_plain({"t": {"id": "writer", "namespaces": [WS], "scopes": ["tasks:read", "tasks:write"]}})
+    path = f"/v1/namespaces/{WS}/roadmap"
     headers = {"Authorization": "Bearer t"}
     with TestClient(create_app(board.store.dsn, principal)) as client:
         raw = {"title": "MVP", "goal": "one", "position": 1}
@@ -266,9 +266,9 @@ def test_cli_routes_and_no_blind_write_retry(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(task_cli, "ContextWorkflow", FakeHTTP)
     token = tmp_path / "token"
     token.write_text("private-test-token")
-    args = ["--base", "https://example.invalid", "--workspace", WS, "--token-file", str(token)]
+    args = ["--base", "https://example.invalid", "--namespace", WS, "--token-file", str(token)]
     assert task_cli.main(args + ["claim", "--agent", "chat-1"]) == 0
-    assert calls[-1] == ("POST", f"/v1/workspaces/{WS}/tasks/claim", {"agent_id": "chat-1"})
+    assert calls[-1] == ("POST", f"/v1/namespaces/{WS}/tasks/claim", {"agent_id": "chat-1"})
     assert task_cli.main(args + ["transition", "task-1", "submit", "--version", "3", "--agent", "chat-1", "--note", "tested", "--evidence", "MR"]) == 0
     assert calls[-1][2]["expected_version"] == 3
     assert calls[-1][2]["evidence"] == ["MR"]

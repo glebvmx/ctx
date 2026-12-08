@@ -92,8 +92,8 @@ def test_historical_docs_and_workflow_preserve_provenance():
                             description="The worker does not enforce the retry delay yet."),
                   gate={"title": "Rehearse worker failover"}, next={"title": "Update the operator runbook"},
                   release={"title": "Accept the worker release"}, blocker="Release acceptance requires the failover rehearsal.",
-                  workspace="sample", source=dict(path="retry-policy.txt", text=original, citation="L1-L3", digest="abc"),
-                  isolation={"cross_workspace_http": 403})
+                  namespace="sample", source=dict(path="retry-policy.txt", text=original, citation="L1-L3", digest="abc"),
+                  isolation={"cross_namespace_http": 403})
     item = dict(tag="v0.1.2", sha="a" * 40, status="success", run=1, attempt=1, replay=replay)
     ru = REPORT["showcase"]([item], "ru")
     assert 'id="task"' in ru and "Включить автоматические" in ru and "заблокирована" in ru

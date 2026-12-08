@@ -19,7 +19,7 @@ WS = "sample"
 def plan() -> dict:
     return {
         "schema_version": 1,
-        "workspace": WS,
+        "namespace": WS,
         "source": {
             "project": "sample-org/sample",
             "path": "docs/planning/project.yaml",
@@ -49,7 +49,7 @@ def plan() -> dict:
 @pytest.fixture
 def sync(isolated_dsn):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     TaskBoard(store).migrate()
     plans = PlanSync(store)
     plans.migrate()
@@ -249,12 +249,12 @@ def test_dependency_replacement_and_claim_between_preview_and_apply(sync):
 
 def test_http_uses_dedicated_sync_scope(sync):
     principals = PrincipalStore.from_plain({
-        "sync": {"id": "gitlab-ci", "workspaces": [WS], "scopes": ["tasks:sync", "tasks:read"]},
-        "writer": {"id": "engineer", "workspaces": [WS], "scopes": ["tasks:write", "tasks:read"]},
-        "foreign": {"id": "foreign", "workspaces": ["example"], "scopes": ["tasks:sync"]},
+        "sync": {"id": "gitlab-ci", "namespaces": [WS], "scopes": ["tasks:sync", "tasks:read"]},
+        "writer": {"id": "engineer", "namespaces": [WS], "scopes": ["tasks:write", "tasks:read"]},
+        "foreign": {"id": "foreign", "namespaces": ["example"], "scopes": ["tasks:sync"]},
     })
     headers = lambda token: {"Authorization": "Bearer " + token}
-    path = f"/v1/workspaces/{WS}/plan"
+    path = f"/v1/namespaces/{WS}/plan"
     with TestClient(create_app(sync.store.dsn, principals)) as client:
         frozen = plan()
         frozen["feature_freeze"] = {"active": True, "decision_id": "FREEZE-1", "allowed_tasks": {}}
@@ -317,5 +317,5 @@ def test_rename_source_preserves_claim_and_history_and_rollback_uses_new_plan(sy
     assert sync.provenance(WS)["source"]["project"] == old_project
     assert sync.board.get(WS, "task-SR-001", history=True) == before
     with sync.store.connect() as conn:
-        rows = conn.execute("SELECT revision, source FROM workspace_plan_imports WHERE workspace_id=%s ORDER BY revision", (WS,)).fetchall()
+        rows = conn.execute("SELECT revision, source FROM namespace_plan_imports WHERE namespace_id=%s ORDER BY revision", (WS,)).fetchall()
     assert [r["source"]["project"] for r in rows] == [old_project, renamed["source"]["project"], old_project]

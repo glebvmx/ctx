@@ -47,9 +47,9 @@ def task_url(ws, ident):
     return project_url(ws) + "/tasks/" + quote(ident, safe="")
 
 
-def overview(workspaces, counts):
+def overview(namespaces, counts):
     cards = []
-    for ws in workspaces:
+    for ws in namespaces:
         base = project_url(ws)
         metrics = "".join(
             f'<a class="metric" href="{base}?status={status}"><strong>{counts[ws].get(status, 0)}</strong>'
@@ -153,7 +153,7 @@ def task(ws, item, events, source, issuer):
         owner += " · " + item["agent_id"]
     url = plan_url(source, issuer)
     link = f'<a href="{h(url)}" rel="noreferrer">Git-план</a>' if url else ""
-    command = shlex.join(["ctx", "task", "--workspace", ws, "get", ident])
+    command = shlex.join(["ctx", "task", "--namespace", ws, "get", ident])
     content = f"""<section class="task-head">
 <div class="task-meta">{status_label(item["status"])} <span class="muted">{h(owner)}</span></div>
 <h1>{h(title)}</h1>

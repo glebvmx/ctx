@@ -15,7 +15,7 @@ from ks.tasks import TaskBoard
 
 ORIGIN = "https://ctx.example.org"
 TASK = "/dashboard/projects/example/tasks/task-D-212"
-PLAN = "ctx task --workspace example get task-D-212"
+PLAN = "ctx task --namespace example get task-D-212"
 CONFIG = dashboard.DashboardConfig(ORIGIN, "fixture-client", "fixture-secret", b"k" * 32,
                                    {41: frozenset({"example"})})
 
@@ -23,7 +23,7 @@ CONFIG = dashboard.DashboardConfig(ORIGIN, "fixture-client", "fixture-secret", b
 @pytest.fixture
 def dashboard_data(isolated_dsn):
     store = Store(isolated_dsn)
-    store.migrate_workspaces(additional_workspaces=("sample", "extra", "ctx"))
+    store.migrate_namespaces(additional_namespaces=("sample", "extra", "ctx"))
     board = TaskBoard(store)
     plans = PlanSync(store)
     board.migrate()
@@ -36,11 +36,11 @@ def dashboard_data(isolated_dsn):
          "milestone": "M", "depends_on": [], "repositories": [source["project"]]}
         for i in range(213)
     ]
-    plans.apply("example", {"schema_version": 1, "workspace": "example", "source": source,
+    plans.apply("example", {"schema_version": 1, "namespace": "example", "source": source,
                            "milestones": [milestone], "tasks": tasks},
                 expected_revision=0, source_commit="a" * 40, actor="fixture")
     with store.connect() as conn:
-        conn.execute("INSERT INTO workspaces(workspace_id) VALUES ('ctx') ON CONFLICT DO NOTHING")
+        conn.execute("INSERT INTO namespaces(namespace_id) VALUES ('ctx') ON CONFLICT DO NOTHING")
     board.create("ctx", {"title": "Чужая задача"}, actor="fixture")
     return isolated_dsn
 
@@ -57,9 +57,11 @@ def test_dashboard_search_history_and_supervisor_copy(dashboard_data):
         with_session(client)
         overview = client.get("/dashboard")
         assert overview.status_code == 200 and "/dashboard/projects/example" in overview.text
+        assert overview.headers["referrer-policy"] == "same-origin"
         assert '/dashboard/projects/ctx"' not in overview.text
         first = client.get("/dashboard/projects/example")
         assert "Далее" in first.text and "старый шлюз" not in first.text
+        assert first.headers["referrer-policy"] == "same-origin"
         search = client.get("/dashboard/projects/example", params={
             "q": "СТАРЫЙ ШЛЮЗ", "status": "backlog", "milestone": "milestone-M",
         })
@@ -72,11 +74,12 @@ def test_dashboard_search_history_and_supervisor_copy(dashboard_data):
         assert f'data-copy="{PLAN}"' in details.text and "История" in details.text
         assert "Сверить результат" in details.text and "git.example.org" in details.text
         assert details.headers["cache-control"] == "no-store"
+        assert details.headers["referrer-policy"] == "same-origin"
         assert "frame-ancestors 'none'" in details.headers["content-security-policy"]
         assert client.get("/dashboard/projects/ctx").status_code == 403
         assert client.get("/dashboard/projects/ctx/tasks/task-any").status_code == 403
         assert client.get("/dashboard/projects/example/tasks/missing").status_code == 404
-        assert client.get("/v1/workspaces/example/tasks").status_code == 401
+        assert client.get("/v1/namespaces/example/tasks").status_code == 401
         assert client.patch(TASK, json={"status": "done"}).status_code == 405
 
 
@@ -103,6 +106,7 @@ def test_gitlab_callback_grants_session_and_logout(monkeypatch):
         assert fields["code_challenge_method"] == ["S256"]
         result = client.get("/dashboard/auth/callback", params={"state": fields["state"][0], "code": "test-code"})
         assert result.status_code == 303 and result.headers["location"] == TASK
+        assert result.headers["referrer-policy"] == "no-referrer"
         body = parse_qs(requests[0].content.decode())
         assert fields["code_challenge"] == [dashboard.encode(sha256(body["code_verifier"][0].encode()).digest())]
         assert body["redirect_uri"] == [ORIGIN + "/dashboard/auth/callback"]

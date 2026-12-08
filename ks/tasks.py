@@ -1,6 +1,8 @@
-"""Workspace task board. Text describes work; it never grants execution authority."""
+"""Namespace task board. Text describes work; it never grants execution authority."""
 
 from __future__ import annotations
+
+from contextlib import nullcontext
 
 import uuid
 from typing import Any
@@ -13,23 +15,23 @@ from ks.store import Store
 STATES = frozenset({"backlog", "ready", "in_progress", "blocked", "review", "done", "cancelled"})
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS task_milestones (
-    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+    namespace_id TEXT NOT NULL REFERENCES namespaces(namespace_id),
     id TEXT NOT NULL, version INT NOT NULL, body JSONB NOT NULL,
-    PRIMARY KEY (workspace_id, id)
+    PRIMARY KEY (namespace_id, id)
 );
-CREATE TABLE IF NOT EXISTS workspace_tasks (
-    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+CREATE TABLE IF NOT EXISTS namespace_tasks (
+    namespace_id TEXT NOT NULL REFERENCES namespaces(namespace_id),
     id TEXT NOT NULL, version INT NOT NULL, body JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (workspace_id, id)
+    PRIMARY KEY (namespace_id, id)
 );
 CREATE TABLE IF NOT EXISTS task_events (
-    workspace_id TEXT NOT NULL, task_id TEXT NOT NULL, version INT NOT NULL,
+    namespace_id TEXT NOT NULL, task_id TEXT NOT NULL, version INT NOT NULL,
     actor TEXT NOT NULL, action TEXT NOT NULL, body JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (workspace_id, task_id, version),
-    FOREIGN KEY (workspace_id, task_id) REFERENCES workspace_tasks(workspace_id, id)
+    PRIMARY KEY (namespace_id, task_id, version),
+    FOREIGN KEY (namespace_id, task_id) REFERENCES namespace_tasks(namespace_id, id)
 );
 """
 
@@ -56,36 +58,36 @@ class TaskBoard:
     def __init__(self, store: Store):
         self.store = store
 
-    def migrate(self) -> dict[str, Any]:
-        with self.store.connect() as conn:
-            if not self.store._has_workspace_schema(conn):
-                raise KsError("unbound_workspace", "migrate_workspaces required first")
+    def migrate(self, *, connection=None) -> dict[str, Any]:
+        with (nullcontext(connection) if connection is not None else self.store.connect()) as conn:
+            if not self.store._has_namespace_schema(conn):
+                raise KsError("unbound_namespace", "migrate_namespaces required first")
             conn.execute(SCHEMA)
         return {"ok": True, "applied": True}
 
-    def _workspace(self, conn, ws: str, *, write: bool = False) -> None:
-        if not conn.execute("SELECT 1 FROM workspaces WHERE workspace_id=%s", (ws,)).fetchone():
-            raise KsError("not_found", "workspace")
+    def _namespace(self, conn, ws: str, *, write: bool = False) -> None:
+        if not conn.execute("SELECT 1 FROM namespaces WHERE namespace_id=%s", (ws,)).fetchone():
+            raise KsError("not_found", "namespace")
         if write:
-            # Serializes dependency checks, claims and edits for this workspace.
+            # Serializes dependency checks, claims and edits for this namespace.
             # A hash collision only serializes unrelated boards; it grants no access.
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("tasks:" + ws,))
 
     def _manual_scope_write(self, conn, ws: str) -> None:
         """Git-managed boards change scope only through the plan sync contract."""
-        if conn.execute("SELECT to_regclass('workspace_plan_state') AS name").fetchone()["name"]:
+        if conn.execute("SELECT to_regclass('namespace_plan_state') AS name").fetchone()["name"]:
             if conn.execute(
-                "SELECT 1 FROM workspace_plan_state WHERE workspace_id=%s", (ws,)
+                "SELECT 1 FROM namespace_plan_state WHERE namespace_id=%s", (ws,)
             ).fetchone():
                 raise KsError("plan_managed", "edit the Git plan and synchronize it")
 
     def _feature_freeze(self, conn, ws: str) -> dict[str, Any] | None:
-        if not conn.execute("SELECT to_regclass('workspace_plan_imports') AS name").fetchone()["name"]:
+        if not conn.execute("SELECT to_regclass('namespace_plan_imports') AS name").fetchone()["name"]:
             return None
         row = conn.execute(
-            """SELECT i.receipt->'feature_freeze' AS policy FROM workspace_plan_state s
-            JOIN workspace_plan_imports i ON s.workspace_id=i.workspace_id AND s.revision=i.revision
-            WHERE s.workspace_id=%s""",
+            """SELECT i.receipt->'feature_freeze' AS policy FROM namespace_plan_state s
+            JOIN namespace_plan_imports i ON s.namespace_id=i.namespace_id AND s.revision=i.revision
+            WHERE s.namespace_id=%s""",
             (ws,),
         ).fetchone()
         return row["policy"] if row else None
@@ -96,7 +98,7 @@ class TaskBoard:
 
     def _task(self, conn, ws: str, task_id: str) -> dict[str, Any]:
         row = conn.execute(
-            "SELECT id, version, body FROM workspace_tasks WHERE workspace_id=%s AND id=%s",
+            "SELECT id, version, body FROM namespace_tasks WHERE namespace_id=%s AND id=%s",
             (ws, task_id),
         ).fetchone()
         if row is None:
@@ -105,7 +107,7 @@ class TaskBoard:
 
     def _milestone(self, conn, ws: str, milestone_id: str | None) -> None:
         if milestone_id is not None and not conn.execute(
-            "SELECT 1 FROM task_milestones WHERE workspace_id=%s AND id=%s", (ws, milestone_id)
+            "SELECT 1 FROM task_milestones WHERE namespace_id=%s AND id=%s", (ws, milestone_id)
         ).fetchone():
             raise KsError("not_found", "milestone")
 
@@ -114,13 +116,13 @@ class TaskBoard:
         task_id = task.pop("id")
         version = task.pop("version") + 1
         conn.execute(
-            """INSERT INTO workspace_tasks(workspace_id, id, version, body) VALUES (%s,%s,%s,%s)
-            ON CONFLICT (workspace_id,id) DO UPDATE SET version=EXCLUDED.version,
+            """INSERT INTO namespace_tasks(namespace_id, id, version, body) VALUES (%s,%s,%s,%s)
+            ON CONFLICT (namespace_id,id) DO UPDATE SET version=EXCLUDED.version,
                 body=EXCLUDED.body, updated_at=clock_timestamp()""",
             (ws, task_id, version, Json(task)),
         )
         conn.execute(
-            "INSERT INTO task_events(workspace_id,task_id,version,actor,action,body) VALUES (%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO task_events(namespace_id,task_id,version,actor,action,body) VALUES (%s,%s,%s,%s,%s,%s)",
             (ws, task_id, version, actor, action, Json(task)),
         )
         return {"ok": True, "task": {"id": task_id, "version": version, **task}}
@@ -157,7 +159,7 @@ class TaskBoard:
             "result": None, "evidence": [], **fields,
         }
         with self.store.connect() as conn:
-            self._workspace(conn, ws, write=True)
+            self._namespace(conn, ws, write=True)
             self._manual_scope_write(conn, ws)
             self._milestone(conn, ws, task["milestone_id"])
             # Dependencies are immutable and must already exist: cycles cannot be introduced.
@@ -167,13 +169,13 @@ class TaskBoard:
 
     def get(self, ws: str, task_id: str, *, history: bool = False) -> dict[str, Any]:
         with self.store.connect() as conn:
-            self._workspace(conn, ws)
+            self._namespace(conn, ws)
             task = self._task(conn, ws, task_id)
             out = {"ok": True, "task": task}
             if history:
                 rows = conn.execute(
                     """SELECT version,actor,action,body,created_at FROM task_events
-                    WHERE workspace_id=%s AND task_id=%s ORDER BY version DESC LIMIT 100""",
+                    WHERE namespace_id=%s AND task_id=%s ORDER BY version DESC LIMIT 100""",
                     (ws, task_id),
                 ).fetchall()
                 out["events"] = [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
@@ -186,9 +188,9 @@ class TaskBoard:
         integer(limit, "limit", 1, 200)
         integer(offset, "offset", 0, 1000000)
         with self.store.connect() as conn:
-            self._workspace(conn, ws)
+            self._namespace(conn, ws)
             rows = conn.execute(
-                """SELECT id,version,body FROM workspace_tasks WHERE workspace_id=%s
+                """SELECT id,version,body FROM namespace_tasks WHERE namespace_id=%s
                 AND (%s::text IS NULL OR body->>'status'=%s)
                 AND (%s::text IS NULL OR body->>'milestone_id'=%s)
                 AND (strpos(lower(coalesce(body->>'title','')),lower(%s)) > 0
@@ -198,15 +200,15 @@ class TaskBoard:
             ).fetchall()
         return {"ok": True, "tasks": [{"id": r["id"], "version": r["version"], **r["body"]} for r in rows]}
 
-    def counts(self, workspaces: list[str]) -> dict[str, dict[str, int]]:
+    def counts(self, namespaces: list[str]) -> dict[str, dict[str, int]]:
         with self.store.connect() as conn:
             rows = conn.execute(
-                """SELECT workspace_id, body->>'status' AS status,count(*) AS count
-                FROM workspace_tasks WHERE workspace_id=ANY(%s) GROUP BY 1,2""", (workspaces,),
+                """SELECT namespace_id, body->>'status' AS status,count(*) AS count
+                FROM namespace_tasks WHERE namespace_id=ANY(%s) GROUP BY 1,2""", (namespaces,),
             ).fetchall()
-        counts: dict[str, dict[str, int]] = {ws: {} for ws in workspaces}
+        counts: dict[str, dict[str, int]] = {ws: {} for ws in namespaces}
         for row in rows:
-            counts[row["workspace_id"]][row["status"]] = row["count"]
+            counts[row["namespace_id"]][row["status"]] = row["count"]
         return counts
 
     def _version(self, task: dict[str, Any], expected: int) -> None:
@@ -217,7 +219,7 @@ class TaskBoard:
     def edit(self, ws: str, task_id: str, raw: dict[str, Any], *, expected: int, actor: str) -> dict[str, Any]:
         fields = self._fields(raw, creating=False)
         with self.store.connect() as conn:
-            self._workspace(conn, ws, write=True)
+            self._namespace(conn, ws, write=True)
             self._manual_scope_write(conn, ws)
             task = self._task(conn, ws, task_id)
             self._version(task, expected)
@@ -250,7 +252,7 @@ class TaskBoard:
         """Operator recovery fences old board writes; it does not stop external work."""
         note = text(note, "recovery reason")
         with self.store.connect() as conn:
-            self._workspace(conn, ws, write=True)
+            self._namespace(conn, ws, write=True)
             task = self._task(conn, ws, task_id)
             self._version(task, expected)
             if task["status"] not in {"in_progress", "review"}:
@@ -265,10 +267,10 @@ class TaskBoard:
     def claim(self, ws: str, *, actor: str, agent_id: str) -> dict[str, Any]:
         agent_id = text(agent_id, "agent_id", 128)
         with self.store.connect() as conn:
-            self._workspace(conn, ws, write=True)
+            self._namespace(conn, ws, write=True)
             # Lost claim replies can be recovered without taking a second task.
             owned = conn.execute(
-                """SELECT id FROM workspace_tasks WHERE workspace_id=%s
+                """SELECT id FROM namespace_tasks WHERE namespace_id=%s
                 AND body->>'assignee'=%s AND body->>'agent_id'=%s
                 AND body->>'status' IN ('in_progress','review') ORDER BY created_at,id LIMIT 1""",
                 (ws, actor, agent_id),
@@ -277,9 +279,9 @@ class TaskBoard:
                 return {"ok": True, "task": self._task(conn, ws, owned["id"]), "resumed": True}
             freeze = self._feature_freeze(conn, ws)
             rows = conn.execute(
-                """SELECT t.id FROM workspace_tasks t LEFT JOIN task_milestones m
-                ON m.workspace_id=t.workspace_id AND m.id=t.body->>'milestone_id'
-                WHERE t.workspace_id=%s AND t.body->>'status'='ready'
+                """SELECT t.id FROM namespace_tasks t LEFT JOIN task_milestones m
+                ON m.namespace_id=t.namespace_id AND m.id=t.body->>'milestone_id'
+                WHERE t.namespace_id=%s AND t.body->>'status'='ready'
                 ORDER BY (m.body->>'position')::int NULLS LAST,
                     (t.body->>'priority')::int,t.created_at,t.id""", (ws,),
             ).fetchall()
@@ -297,7 +299,7 @@ class TaskBoard:
         note = text(note, "note", required=False)
         evidence = strings(evidence or [], "evidence")
         with self.store.connect() as conn:
-            self._workspace(conn, ws, write=True)
+            self._namespace(conn, ws, write=True)
             task = self._task(conn, ws, task_id)
             self._version(task, expected)
             old = task["status"]
@@ -363,35 +365,35 @@ class TaskBoard:
         body = {"title": text(raw["title"], "title", 256), "goal": text(raw["goal"], "goal"),
                 "position": integer(raw["position"], "position", 0, 1000000)}
         with self.store.connect() as conn:
-            self._workspace(conn, ws, write=True)
+            self._namespace(conn, ws, write=True)
             self._manual_scope_write(conn, ws)
             if milestone_id is None:
                 milestone_id, version = "milestone-" + uuid.uuid4().hex, 1
             else:
                 self._milestone(conn, ws, milestone_id)
-                row = conn.execute("SELECT version FROM task_milestones WHERE workspace_id=%s AND id=%s",
+                row = conn.execute("SELECT version FROM task_milestones WHERE namespace_id=%s AND id=%s",
                                    (ws, milestone_id)).fetchone()
                 self._version(row, expected)
                 version = row["version"] + 1
             conn.execute(
-                """INSERT INTO task_milestones(workspace_id,id,version,body) VALUES (%s,%s,%s,%s)
-                ON CONFLICT (workspace_id,id) DO UPDATE SET version=EXCLUDED.version,body=EXCLUDED.body""",
+                """INSERT INTO task_milestones(namespace_id,id,version,body) VALUES (%s,%s,%s,%s)
+                ON CONFLICT (namespace_id,id) DO UPDATE SET version=EXCLUDED.version,body=EXCLUDED.body""",
                 (ws, milestone_id, version, Json(body)),
             )
         return {"ok": True, "milestone": {"id": milestone_id, "version": version, **body}}
 
     def roadmap(self, ws: str) -> dict[str, Any]:
         with self.store.connect() as conn:
-            self._workspace(conn, ws)
+            self._namespace(conn, ws)
             freeze = self._feature_freeze(conn, ws)
             rows = conn.execute(
                 """SELECT m.id,m.version,m.body,
                 count(t.id)::int AS total,
                 count(t.id) FILTER (WHERE t.body->>'status'='done')::int AS done,
                 count(t.id) FILTER (WHERE t.body->>'status'='blocked')::int AS blocked
-                FROM task_milestones m LEFT JOIN workspace_tasks t
-                ON t.workspace_id=m.workspace_id AND t.body->>'milestone_id'=m.id
-                WHERE m.workspace_id=%s GROUP BY m.workspace_id,m.id
+                FROM task_milestones m LEFT JOIN namespace_tasks t
+                ON t.namespace_id=m.namespace_id AND t.body->>'milestone_id'=m.id
+                WHERE m.namespace_id=%s GROUP BY m.namespace_id,m.id
                 ORDER BY (m.body->>'position')::int,m.id""", (ws,),
             ).fetchall()
         result = {"ok": True, "milestones": [

@@ -18,7 +18,7 @@ def test_principal_file_uses_sha256_not_plaintext(tmp_path: Path) -> None:
                     {
                         "id": "ops",
                         "token_sha256": "a" * 64,
-                        "workspaces": ["example"],
+                        "namespaces": ["example"],
                     }
                 ]
             }
@@ -34,7 +34,7 @@ def test_principal_file_uses_sha256_not_plaintext(tmp_path: Path) -> None:
 def test_principal_file_rejects_short_digest(tmp_path: Path) -> None:
     path = tmp_path / "bad.json"
     path.write_text(
-        json.dumps({"principals": [{"id": "x", "token_sha256": "abc", "workspaces": []}]}),
+        json.dumps({"principals": [{"id": "x", "token_sha256": "abc", "namespaces": []}]}),
         encoding="utf-8",
     )
     with pytest.raises(KsError):

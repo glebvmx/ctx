@@ -20,8 +20,8 @@ import psycopg
 
 
 def session(base, task_url, tokens):
-    def request(route, workspace="example", payload=None):
-        headers = {"Authorization": "Bearer " + tokens[workspace]}
+    def request(route, namespace="example", payload=None):
+        headers = {"Authorization": "Bearer " + tokens[namespace]}
         data = None
         if payload is not None:
             data = json.dumps(payload).encode()
@@ -29,7 +29,7 @@ def session(base, task_url, tokens):
         with urlopen(Request(base + route, data, headers), timeout=5) as response:
             return json.load(response)
 
-    prefix = "/v1/workspaces/example"
+    prefix = "/v1/namespaces/example"
     task = request(task_url + "?history=true")
     state = request(prefix + "/environments/dev/context")
     assert state["revision"] == 1
@@ -42,7 +42,7 @@ def session(base, task_url, tokens):
     next_task = next(item for item in tasks if item["status"] == "ready" and not item["depends_on"])
     assert gate["status"] == "backlog"
     corpus = request(prefix + "/active")["corpus_id"]
-    other_corpus = request("/v1/workspaces/sample/active", "sample")["corpus_id"]
+    other_corpus = request("/v1/namespaces/sample/active", "sample")["corpus_id"]
     query = {"corpus_id": corpus, "mode": "fts", "q": "retry"}
     hit, = request("/v1/search", payload=query)["hits"]
     other_hit, = request("/v1/search", "sample", query | {"corpus_id": other_corpus})["hits"]
@@ -57,7 +57,7 @@ def session(base, task_url, tokens):
     except HTTPError as exc:
         assert exc.code == 403
     else:
-        raise AssertionError("The other workspace obtained protected search results.")
+        raise AssertionError("The other namespace obtained protected search results.")
     return {
         "task": {"id": task["task"]["id"], "title": task["task"]["title"],
                  "description": task["task"]["description"], "status": task["task"]["status"]},
@@ -65,17 +65,17 @@ def session(base, task_url, tokens):
         "release": {"id": release["id"], "title": release["title"], "status": release["status"]},
         "next": {"id": next_task["id"], "title": next_task["title"], "status": next_task["status"]},
         "blocker": task["task"]["blocker"],
-        "workspace": "example",
+        "namespace": "example",
         "source": {"path": hit["path"], "chunk_id": hit["chunk_id"], "citation": hit["citation"],
                    "digest": chunk["content_hash"], "text": chunk["body"]},
-        "isolation": {"workspace": "sample", "path": other_hit["path"], "cross_workspace_http": 403},
+        "isolation": {"namespace": "sample", "path": other_hit["path"], "cross_namespace_http": 403},
     }
 
 
-def load_policy(store, workspace, fixture, root):
+def load_policy(store, namespace, fixture, root):
     from ks.import_corpus import Source, import_sources, verify_all_chunks
 
-    source = root / workspace
+    source = root / namespace
     source.mkdir()
     (source / fixture).write_bytes((FIXTURES / fixture).read_bytes())
     git = ["git", "-C", str(source), "-c", "core.hooksPath=/dev/null"]
@@ -87,9 +87,9 @@ def load_policy(store, workspace, fixture, root):
                     "-c", "commit.gpgsign=false", "commit", "-qm", "Record retry policy"],
                    check=True, env=synthetic)
     sha = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
-    repo = f"sample-org/{workspace}-guide"
+    repo = f"sample-org/{namespace}-guide"
     corpus = import_sources(os.environ["KS_PG_DSN"], [Source(repo, sha, str(source), "research_doc")],
-                            workspace_id=workspace)["corpus_id"]
+                            namespace_id=namespace)["corpus_id"]
     assert verify_all_chunks(store, corpus)["ok"]
     store.set_gates(corpus, passed=True)
     store.promote(corpus, expected_active=None)
@@ -115,7 +115,7 @@ def main():
             time.sleep(0.25)
     store = Store(dsn)
     store.init()
-    store.migrate_workspaces(additional_workspaces=("sample",))
+    store.migrate_namespaces(additional_namespaces=("sample",))
     store.migrate_operational_context()
     board = TaskBoard(store)
     board.migrate()
@@ -152,13 +152,13 @@ def main():
                                 "evidence_refs": [reference]},
         })
 
-        tokens = {workspace: secrets.token_urlsafe(32) for workspace in ("example", "sample")}
+        tokens = {namespace: secrets.token_urlsafe(32) for namespace in ("example", "sample")}
         principals = root / "principals.json"
         principals.touch(mode=0o600)
         principals.write_text(json.dumps({"principals": [
-            {"id": workspace, "workspaces": [workspace], "environments": ["dev"],
+            {"id": namespace, "namespaces": [namespace], "environments": ["dev"],
              "scopes": ["tasks:read", "context:read"], "token_sha256": hashlib.sha256(token.encode()).hexdigest()}
-            for workspace, token in tokens.items()
+            for namespace, token in tokens.items()
         ]}), encoding="utf-8")
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -180,7 +180,7 @@ def main():
             else:
                 raise RuntimeError("CTX readiness check timed out")
 
-            task_url = f"/v1/workspaces/example/tasks/{task['id']}"
+            task_url = f"/v1/namespaces/example/tasks/{task['id']}"
             output = subprocess.check_output(
                 [sys.executable, __file__, "--session", base, task_url],
                 input=json.dumps(tokens), text=True,
@@ -196,7 +196,7 @@ def main():
             print(replay["source"]["text"].strip())
             print(f"Citation: {replay['source']['citation']}")
             print(f"Next task: {replay['next']['title']}")
-            print(f"Other workspace: HTTP {replay['isolation']['cross_workspace_http']}")
+            print(f"Other namespace: HTTP {replay['isolation']['cross_namespace_http']}")
         finally:
             server.terminate()
             try:
