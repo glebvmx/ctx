@@ -1,51 +1,38 @@
 # CTX — Persistent Context Infrastructure for AI Agents
 
-Self-hosted context, knowledge and project state across agent sessions.
+**English** · [Русский](README.ru.md)
 
-CTX provides AI agents with persistent, structured and retrievable engineering
-context across sessions, projects and workflows.
+CTX gives a new agent session access to project tasks, decisions and their sources. You host the API and PostgreSQL. Each search result points to lines in a specific Git commit.
 
-[Live demo](https://glebvmx.github.io/ctx/) ·
-[Documentation](https://glebvmx.github.io/ctx/docs/) ·
-[Source](ks/) ·
-[Runnable example](examples/engineering-workflow/) ·
-[Release quality](https://glebvmx.github.io/ctx/quality/) ·
-[Latest release](https://github.com/glebvmx/ctx/releases/latest)
+## Ask CTX about Linux stable
 
-## Documentation
+**When a Linux network block device disconnects, does the driver notify every connection?**
 
-- [Architecture and retrieval](docs/architecture.md) covers corpus imports, task state, workspaces and citations.
-- [Infrastructure and operations](docs/operations.md) shows the runtime and release architecture, runner isolation, readiness and an incident walkthrough.
-- [PostgreSQL storage and indexes](docs/postgresql.md) describes the schema, GIN full-text index, exact lookup indexes and an example query plan.
-- [CI, release and Pages](docs/ci.md) explains both pipelines, release isolation, artifacts and failure recovery.
-- [Test and release methodology](docs/test-methodology.md) explains the test suites, recorded showcase and published CI evidence.
+> When disconnecting, Linux sends the NBD_CMD_DISC command across all configured connections.
 
-## Engineering Memory in Action
+Gemini 3.8 Flash generated this answer from five passages retrieved by CTX from Linux 6.12.113. Follow the citation to see the command assignment and the send loop. [Read the cited lines](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346) · [Inspect the recording](examples/linux-stable/record.json) · [Repeat the retrieval locally](examples/linux-stable/README.md)
 
-An agent starts a fresh session and asks why automatic retry is blocked. CTX
-recovers the project state, shows which release gate remains open, identifies
-an independent task and retrieves the supporting record from the pinned
-workspace corpus.
+## Architecture and operations
 
 ```mermaid
-flowchart TD
-    A[AI Agents] <--> B[CTX API]
-    U[Web Dashboard] <--> B
-    B --> C[Workspaces]
-    C --> D[Project State]
-    C --> E[Engineering Knowledge]
-    C --> F[Text Retrieval]
-    F --> E
+flowchart LR
+    Agent[Agent or CLI] --> API[CTX API]
+    UI[Web Dashboard] --> API
+    API --> PG[(PostgreSQL)]
+    Git[Pinned Git sources] --> Import[Corpus import]
+    Import --> PG
 ```
 
-This branch contains the public v0.1.2 source and examples. To reproduce a versioned build, choose its tag from [Releases](https://github.com/glebvmx/ctx/releases) and
-substitute it for `v0.1.2` to try a different version.
+| Question | Guide |
+| --- | --- |
+| How does an agent recover state and verify a citation? | [Workspaces, tasks and retrieval](docs/architecture.md) |
+| How does PostgreSQL select evidence? | [Schema, indexes and a query you can EXPLAIN](docs/postgresql.md) |
+| How do I operate and recover a deployment? | [Readiness, recovery and a release incident](docs/operations.md) |
 
-```sh
-version=v0.1.2
-git clone --branch "$version" --single-branch https://github.com/glebvmx/ctx.git
-cd ctx
-```
+## Releases and contributions
 
-Follow the [release quick start](https://github.com/glebvmx/ctx/blob/v0.1.2/README.md#quick-start).
-The example uses a disposable PostgreSQL database and synthetic project data.
+Choose a [tagged release](https://github.com/glebvmx/ctx/releases/latest) for the application. The Linux walkthrough in this branch uses the v0.1.2 engine. Its recording and verification script were added after that tag. The [v0.1.2 quick start](https://glebvmx.github.io/ctx/docs/) exercises the original task workflow.
+
+Each protected release tag publishes a filtered source snapshot. GitHub Actions tests its public SHA. The [quality dashboard](https://glebvmx.github.io/ctx/quality/) links each attempt to its run. [Release pipeline](docs/ci.md) · [Test methodology](docs/test-methodology.md)
+
+Report a reproducible issue or propose a change through the [contribution guide](CONTRIBUTING.md). For a security issue, use [private reporting](SECURITY.md). CTX is distributed under [Apache-2.0](LICENSE).

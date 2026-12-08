@@ -23,6 +23,10 @@ state. Its replay comes from an actual run over the HTTP API. This is a
 functional fixture with synthetic data. It provides no production throughput,
 latency or model-answer quality measurement.
 
+## Linux stable model replay
+
+The Linux example indexes two files from the Linux 6.12.113 commit and ranks passages with the CTX PostgreSQL search engine. Gemini received the retrieved text and line numbers through OpenRouter. Verification repeats the query, compares the ordered passage hashes with Git, checks the cited range for the command and send loop, and checks the fingerprint of the reviewed recording. The public release runner needs GitHub access and a disposable PostgreSQL database. Generation is an explicit operator action outside CI. [Walkthrough](../examples/linux-stable/README.md)
+
 ## Reproduce the checks
 
 Clone the release tag and use the disposable setup in the

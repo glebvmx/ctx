@@ -32,6 +32,8 @@ socket. External pull requests do not use the release runner. Jobs use the
 workflow definition from the public release tree.
 [Published workflow](https://github.com/glebvmx/ctx/blob/v0.1.2/.github/workflows/release.yml)
 
+The Linux stable example adds a keyless replay check to the release workflow. The recorded completion is public. A fresh database imports two upstream files by commit, then the check verifies retrieval and citation hashes. The v0.1.2 Actions result predates this check. [Linux example](../examples/linux-stable/README.md)
+
 ## Verify a public build
 
 1. Open the [release](https://github.com/glebvmx/ctx/releases/tag/v0.1.2) and
