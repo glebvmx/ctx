@@ -1,0 +1,28 @@
+<h1>Run CTX</h1><p class="lead">Use a release tag and a disposable local PostgreSQL database.</p>
+{quickstart}
+{note}
+<section aria-labelledby="engineering">
+<h2 id="engineering">Engineering reference</h2>
+
+<h3><a href="{reference}/docs/architecture.md">Architecture and retrieval</a></h3>
+<p>Trace a pinned Git commit through corpus import, promotion, namespace-scoped search and a verified line citation. The guide also covers task state and evidence revisions.</p>
+<h3><a href="{reference}/docs/operations.md">Infrastructure and operations</a></h3>
+<p>See the runtime and release topology, CI isolation, readiness and monitoring signals, and the v0.1.2 incident and recovery.</p>
+<h3><a href="{reference}/docs/postgresql.md">PostgreSQL storage and indexes</a></h3>
+<p>See the tables and keys, the GIN index on the generated <code>body_tsv</code> search vector, and the B-tree indexes for exact symbol and path lookups. Run the included <code>EXPLAIN (ANALYZE, BUFFERS)</code> query on the demo database.</p>
+<h3><a href="{reference}/docs/ci.md">CI, release and Pages</a></h3>
+<p>See which pipeline builds the public snapshot, which jobs can publish, and how to trace a public tag through the run and persisted report.</p>
+<h3><a href="{reference}/docs/test-methodology.md">Test and release methodology</a></h3>
+<p>See what the API, retrieval, namespace access and OAuth suites check. The integration tests use a temporary PostgreSQL instance and synthetic fixtures. The showcase checks source identity and access over HTTP.</p>
+</section>
+<section><h2>Self-host</h2><p>Provision PostgreSQL and configure <code>KS_PG_DSN</code> and the
+read/write scopes in <code>KS_HTTP_PRINCIPALS_FILE</code>. Run <code>python -m ks.http_app</code>
+behind an HTTPS reverse proxy. See the <a href="{release_readme}">release README</a>
+for storage, migrations, retrieval and testing.</p></section>
+<section><h2>GitHub sign-in</h2><p>Register a GitHub OAuth App with callback
+<code>https://YOUR-CTX-HOST/dashboard/auth/github/callback</code>. Set
+<code>CTX_GITHUB_CLIENT_ID</code> and <code>CTX_GITHUB_CLIENT_SECRET</code> on the CTX backend.
+Set <code>KS_DASHBOARD_CONFIG_FILE</code> to a protected JSON file containing your HTTPS <code>origin</code>,
+a 32-byte hex <code>session_key</code> and <code>github_access</code> mapping numeric GitHub IDs to
+lists of namespaces. Run the Dashboard in one process. If GitLab is also configured, its grants remain
+separate. GitHub users only receive the Dashboard namespace grants you assign.</p></section>

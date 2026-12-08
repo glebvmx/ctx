@@ -1,0 +1,3 @@
+Worker retry policy
+The worker now enforces a 30-second delay before retrying.
+Release acceptance is waiting on a separate failover rehearsal.
