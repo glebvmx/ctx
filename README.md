@@ -4,6 +4,16 @@
 
 CTX gives a new agent session access to project tasks, decisions and their sources. You host the API and PostgreSQL. Each search result points to lines in a specific Git commit.
 
+## Why CTX exists
+
+CTX originated from a practical engineering need: maintaining continuity across AI-assisted development sessions.
+
+As projects grow, agents lose context, repeat investigations, rely on outdated assumptions, and struggle to coordinate engineering decisions.
+
+CTX was built before undertaking larger infrastructure projects to provide a persistent, shared and verifiable source of engineering context independent of any specific agent, model or project.
+
+Today, CTX is actively used in its author's own engineering workflows, including the development and maintenance of CTX itself.
+
 ## Ask CTX about Linux stable
 
 **When a Linux network block device disconnects, does the driver notify every connection?**
