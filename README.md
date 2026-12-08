@@ -1,51 +1,41 @@
 # CTX — Persistent Context Infrastructure for AI Agents
 
-Self-hosted context, knowledge and project state across agent sessions.
+**English** · [Русский](README.ru.md)
 
-CTX provides AI agents with persistent, structured and retrievable engineering
-context across sessions, projects and workflows.
-
-[Live demo](https://glebvmx.github.io/ctx/) ·
-[Documentation](https://glebvmx.github.io/ctx/docs/) ·
-[Source](ks/) ·
-[Runnable example](examples/engineering-workflow/) ·
-[Release quality](https://glebvmx.github.io/ctx/quality/) ·
-[Latest release](https://github.com/glebvmx/ctx/releases/latest)
-
-## Documentation
-
-- [Architecture and retrieval](docs/architecture.md) covers corpus imports, task state, workspaces and citations.
-- [Infrastructure and operations](docs/operations.md) shows the runtime and release architecture, runner isolation, readiness and an incident walkthrough.
-- [PostgreSQL storage and indexes](docs/postgresql.md) describes the schema, GIN full-text index, exact lookup indexes and an example query plan.
-- [CI, release and Pages](docs/ci.md) explains both pipelines, release isolation, artifacts and failure recovery.
-- [Test and release methodology](docs/test-methodology.md) explains the test suites, recorded showcase and published CI evidence.
+CTX gives a new agent session access to project tasks, decisions and their sources. You host the API and PostgreSQL. Each search result points to lines in a specific Git commit.
 
 ## Engineering Memory in Action
 
-An agent starts a fresh session and asks why automatic retry is blocked. CTX
-recovers the project state, shows which release gate remains open, identifies
-an independent task and retrieves the supporting record from the pinned
-workspace corpus.
+**Why is the worker release blocked?** The task card says the retry delay is missing. A newer engineering record confirms that the worker already waits 30 seconds. The release is waiting for a failover rehearsal. The operator runbook can be updated today.
+
+[Open the task and inspect the evidence](https://glebvmx.github.io/ctx/#task) · [Run the example locally](https://glebvmx.github.io/ctx/docs/) · [Read the example code](examples/engineering-workflow/run.py)
+
+## Architecture and operations
 
 ```mermaid
-flowchart TD
-    A[AI Agents] <--> B[CTX API]
-    U[Web Dashboard] <--> B
-    B --> C[Workspaces]
-    C --> D[Project State]
-    C --> E[Engineering Knowledge]
-    C --> F[Text Retrieval]
-    F --> E
+flowchart LR
+    Agent[Agent or CLI] --> API[CTX API]
+    UI[Web Dashboard] --> API
+    API --> PG[(PostgreSQL)]
+    Git[Pinned Git sources] --> Import[Corpus import]
+    Import --> PG
 ```
 
-This branch contains the public v0.1.2 source and examples. To reproduce a versioned build, choose its tag from [Releases](https://github.com/glebvmx/ctx/releases) and
-substitute it for `v0.1.2` to try a different version.
+| Question | Guide |
+| --- | --- |
+| How does an agent recover state and verify a citation? | [Workspaces, tasks and retrieval](docs/architecture.md) |
+| How does PostgreSQL select evidence? | [Schema, indexes and a query you can EXPLAIN](docs/postgresql.md) |
+| How do I operate and recover a deployment? | [Readiness, recovery and a release incident](docs/operations.md) |
+
+## Releases and contributions
+
+Choose a [tagged release](https://github.com/glebvmx/ctx/releases/latest) for installation. The public `main` branch shows the v0.1.2 source and current project guides. To reproduce this example, clone that tag and follow the [PostgreSQL quick start](https://glebvmx.github.io/ctx/docs/).
 
 ```sh
-version=v0.1.2
-git clone --branch "$version" --single-branch https://github.com/glebvmx/ctx.git
+git clone --branch v0.1.2 --single-branch https://github.com/glebvmx/ctx.git
 cd ctx
 ```
 
-Follow the [release quick start](https://github.com/glebvmx/ctx/blob/v0.1.2/README.md#quick-start).
-The example uses a disposable PostgreSQL database and synthetic project data.
+Each protected release tag publishes a filtered source snapshot. GitHub Actions tests its public SHA. The [quality dashboard](https://glebvmx.github.io/ctx/quality/) links each attempt to its run. [Release pipeline](docs/ci.md) · [Test methodology](docs/test-methodology.md)
+
+Report a reproducible issue or propose a change through the [contribution guide](CONTRIBUTING.md). For a security issue, use [private reporting](SECURITY.md). CTX is distributed under [Apache-2.0](LICENSE).
