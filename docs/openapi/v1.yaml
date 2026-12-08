@@ -1,0 +1,680 @@
+openapi: 3.1.0
+info:
+  title: CTX HTTP API
+  version: v1
+  description: >
+    Engineering context and pinned source retrieval. Authorization is workspace scoped.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Uvicorn bind (loopback only)
+paths:
+  /healthz:
+    get:
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          description: Process is up
+  /readyz:
+    get:
+      summary: Postgres ping
+      security: []
+      responses:
+        "200":
+          description: Database accepts SELECT 1
+        "503":
+          description: Database not ready
+  /v1/workspaces/{workspace}/active:
+    get:
+      summary: Active corpus for a bound workspace
+      parameters:
+        - $ref: "#/components/parameters/workspacePath"
+        - $ref: "#/components/parameters/xWorkspace"
+      responses:
+        "200":
+          description: Pointer for that workspace
+        "401":
+          description: Missing/unknown Bearer or schema not migrated
+        "403":
+          description: Workspace not in the principal set
+        "404":
+          description: no_active
+  /v1/search:
+    post:
+      summary: Search a pinned corpus_id
+      parameters:
+        - $ref: "#/components/parameters/xWorkspace"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchBody"
+      responses:
+        "200":
+          description: Hits with citation and chunk_id
+        "400":
+          description: corpus_id_required or invalid_request
+        "401":
+          description: unauthenticated or unbound_workspace
+        "403":
+          description: workspace_forbidden or corpus_not_in_workspace
+        "504":
+          description: timeout (SQL cancelled; worker slot held until the thread ends)
+        "503":
+          description: busy (queue full) or not_ready
+  /v1/corpora/{corpus_id}/chunks/{chunk_id}:
+    get:
+      summary: Blob slice for a chunk locator
+      parameters:
+        - name: corpus_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: chunk_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: workspace
+          in: query
+          required: false
+          schema: { type: string }
+        - $ref: "#/components/parameters/xWorkspace"
+      responses:
+        "200":
+          description: Body plus citation
+        "403":
+          description: corpus_not_in_workspace
+        "404":
+          description: unknown_chunk / unknown_corpus
+  /v1/workspaces/{workspace}/environments/{environment}/context:
+    parameters:
+      - $ref: "#/components/parameters/workspacePath"
+      - $ref: "#/components/parameters/environmentPath"
+      - $ref: "#/components/parameters/xWorkspace"
+    get:
+      summary: Read current operational context
+      description: Requires context:read and explicit environment grant.
+      responses:
+        "200":
+          description: Current context body and revision, or empty initial context
+        "401":
+          description: Missing or invalid token
+        "403":
+          description: Workspace, scope or environment denied
+    put:
+      summary: Update context with optimistic concurrency control
+      description: Requires context:write and explicit environment grant. Does not change corpus pins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContextPutBody"
+      responses:
+        "200":
+          description: Committed context revision
+        "400":
+          description: Invalid request or context bounds
+        "401":
+          description: Missing or invalid token
+        "403":
+          description: Workspace, scope or environment denied
+        "409":
+          description: context_conflict; reconcile against the current revision
+  /v1/workspaces/{workspace}/environments/{environment}/context/revisions:
+    get:
+      summary: List context revision metadata
+      description: Requires context:read and explicit environment grant.
+      parameters:
+        - $ref: "#/components/parameters/workspacePath"
+        - $ref: "#/components/parameters/environmentPath"
+        - $ref: "#/components/parameters/xWorkspace"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: Bounded revision metadata
+        "400":
+          description: Invalid limit or workspace
+        "401":
+          description: Missing or invalid token
+        "403":
+          description: Workspace, scope or environment denied
+  /v1/workspaces/{workspace}/corpora/{corpus_id}/sources:
+    get:
+      summary: Inspect repositories and search capabilities of a pinned corpus
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - name: corpus_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: repository
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 512
+          - type: 'null'
+      responses:
+        '200':
+          description: Pinned sources with repository, commit_sha, kind, optional include_paths and indexed_files, plus search_modes booleans.
+        '400':
+          description: Invalid request or source_not_in_manifest for an absent repository.
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '404':
+          description: Unknown corpus
+  /v1/workspaces/{workspace}/tasks:
+    get:
+      summary: Tasks
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000000
+          minimum: 0
+          default: 0
+      - $ref: '#/components/parameters/xWorkspace'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+    post:
+      summary: Create
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              title: Body
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/tasks/claim:
+    post:
+      summary: Claim
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Claim'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/tasks/{task_id}:
+    get:
+      summary: Get
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: history
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - $ref: '#/components/parameters/xWorkspace'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+    patch:
+      summary: Edit
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Edit'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/tasks/{task_id}/transitions:
+    post:
+      summary: Transition
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transition'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/tasks/{task_id}/recover:
+    post:
+      summary: Recover
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Recover'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/roadmap:
+    get:
+      summary: Roadmap
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/xWorkspace'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+    post:
+      summary: Milestone
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              title: Body
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/roadmap/{milestone_id}:
+    put:
+      summary: Edit Milestone
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - name: milestone_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Edit'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/plan/preview:
+    post:
+      summary: Preview Plan
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanPreview'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/plan/apply:
+    post:
+      summary: Apply Plan
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/xWorkspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanApply'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+        '409':
+          description: Conflict with current state where applicable
+  /v1/workspaces/{workspace}/plan/status:
+    get:
+      summary: Plan Status
+      parameters:
+      - $ref: '#/components/parameters/workspacePath'
+      - $ref: '#/components/parameters/xWorkspace'
+      responses:
+        '200':
+          description: Operation completed
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Workspace or scope denied
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Opaque token; server stores SHA-256 only
+  parameters:
+    environmentPath:
+      name: environment
+      in: path
+      required: true
+      schema: { type: string, enum: [prod, stage, dev] }
+    workspacePath:
+      name: workspace
+      in: path
+      required: true
+      schema: { type: string }
+    xWorkspace:
+      name: X-KS-Workspace
+      in: header
+      required: false
+      schema: { type: string }
+      description: Client label only; not a grant
+  schemas:
+    Claim:
+      properties:
+        agent_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Agent Id
+      additionalProperties: false
+      type: object
+      required:
+      - agent_id
+      title: Claim
+    Edit:
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1.0
+          title: Expected Version
+        fields:
+          type: object
+          title: Fields
+      additionalProperties: false
+      type: object
+      required:
+      - expected_version
+      - fields
+      title: Edit
+    Transition:
+      properties:
+        agent_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Agent Id
+        expected_version:
+          type: integer
+          minimum: 1.0
+          title: Expected Version
+        action:
+          type: string
+          enum:
+          - ready
+          - backlog
+          - block
+          - submit
+          - reject
+          - complete
+          - release
+          - cancel
+          title: Action
+        note:
+          type: string
+          maxLength: 8000
+          title: Note
+          default: ''
+        evidence:
+          items:
+            type: string
+          type: array
+          maxItems: 32
+          title: Evidence
+        checks:
+          anyOf:
+          - items:
+              type: object
+            type: array
+            maxItems: 32
+          - type: 'null'
+          title: Checks
+      additionalProperties: false
+      type: object
+      required:
+      - agent_id
+      - expected_version
+      - action
+      title: Transition
+    Recover:
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1.0
+          title: Expected Version
+        note:
+          type: string
+          maxLength: 8000
+          minLength: 1
+          title: Note
+      additionalProperties: false
+      type: object
+      required:
+      - expected_version
+      - note
+      title: Recover
+    PlanPreview:
+      properties:
+        source_commit:
+          type: string
+          maxLength: 40
+          minLength: 40
+          title: Source Commit
+        plan:
+          type: object
+          title: Plan
+      additionalProperties: false
+      type: object
+      required:
+      - source_commit
+      - plan
+      title: PlanPreview
+    PlanApply:
+      properties:
+        expected_revision:
+          type: integer
+          minimum: 0.0
+          title: Expected Revision
+        source_commit:
+          type: string
+          maxLength: 40
+          minLength: 40
+          title: Source Commit
+        plan:
+          type: object
+          title: Plan
+      additionalProperties: false
+      type: object
+      required:
+      - expected_revision
+      - source_commit
+      - plan
+      title: PlanApply
+    ContextPutBody:
+      type: object
+      required: [expected_revision]
+      properties:
+        expected_revision: { type: integer, minimum: 0 }
+        body:
+          type: object
+          additionalProperties: true
+          description: Context fields normalized and bounded by context_model.py
+        evidence:
+          type: array
+          maxItems: 32
+          items: { type: string }
+    SearchBody:
+      type: object
+      required: [corpus_id]
+      properties:
+        corpus_id:
+          type: string
+          maxLength: 64
+          description: Pinned id; the string active is rejected
+        q: { type: string, maxLength: 512 }
+        mode: { type: string, default: fts, enum: [fts, symbol, path] }
+        limit: { type: integer, minimum: 1, maximum: 32, default: 8 }
+        symbol: { type: string, maxLength: 128 }
+        path: { type: string, maxLength: 512 }
+        workspace:
+          type: string
+          maxLength: 64
+          description: Must already be in the principal set
+security:
+  - bearerAuth: []
