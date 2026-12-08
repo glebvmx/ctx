@@ -1,8 +1,10 @@
 # CI, release and Pages
 
+[Русский](ru/ci.md)
+
 The private GitLab project is the source authority. GitHub carries the
 filtered release snapshots, public verification and static website. The
-public main branch is a browsable copy of v0.1.2 with updated documentation.
+public main branch provides a browsable source tree and updated documentation.
 Use the release tag when you need to reproduce a specific build.
 
 ## GitLab produces and publishes a snapshot

@@ -1,5 +1,7 @@
 # Test and release methodology
 
+[Русский](ru/test-methodology.md)
+
 ## What the public checks measure
 
 The release workflow anonymously clones the published tag, compares its SHA
