@@ -5,7 +5,7 @@
 <h2 id="engineering">Engineering reference</h2>
 
 <h3><a href="{reference}/docs/architecture.md">Architecture and retrieval</a></h3>
-<p>Trace a pinned Git commit through corpus import, promotion, workspace-scoped search and a verified line citation. The guide also covers task state and evidence revisions.</p>
+<p>Trace a pinned Git commit through corpus import, promotion, namespace-scoped search and a verified line citation. The guide also covers task state and evidence revisions.</p>
 <h3><a href="{reference}/docs/operations.md">Infrastructure and operations</a></h3>
 <p>See the runtime and release topology, CI isolation, readiness and monitoring signals, and the v0.1.2 incident and recovery.</p>
 <h3><a href="{reference}/docs/postgresql.md">PostgreSQL storage and indexes</a></h3>
@@ -13,7 +13,7 @@
 <h3><a href="{reference}/docs/ci.md">CI, release and Pages</a></h3>
 <p>See which pipeline builds the public snapshot, which jobs can publish, and how to trace a public tag through the run and persisted report.</p>
 <h3><a href="{reference}/docs/test-methodology.md">Test and release methodology</a></h3>
-<p>See what the API, retrieval, workspace and OAuth suites check. The integration tests use a temporary PostgreSQL instance and synthetic fixtures. The showcase checks source identity and access over HTTP.</p>
+<p>See what the API, retrieval, namespace access and OAuth suites check. The integration tests use a temporary PostgreSQL instance and synthetic fixtures. The showcase checks source identity and access over HTTP.</p>
 </section>
 <section><h2>Self-host</h2><p>Provision PostgreSQL and configure <code>KS_PG_DSN</code> and the
 read/write scopes in <code>KS_HTTP_PRINCIPALS_FILE</code>. Run <code>python -m ks.http_app</code>
@@ -24,5 +24,5 @@ for storage, migrations, retrieval and testing.</p></section>
 <code>CTX_GITHUB_CLIENT_ID</code> and <code>CTX_GITHUB_CLIENT_SECRET</code> on the CTX backend.
 Set <code>KS_DASHBOARD_CONFIG_FILE</code> to a protected JSON file containing your HTTPS <code>origin</code>,
 a 32-byte hex <code>session_key</code> and <code>github_access</code> mapping numeric GitHub IDs to
-workspace lists. Run the Dashboard in one process. If GitLab is also configured, its grants remain
-separate. GitHub users only receive the Dashboard workspace grants you assign.</p></section>
+lists of namespaces. Run the Dashboard in one process. If GitLab is also configured, its grants remain
+separate. GitHub users only receive the Dashboard namespace grants you assign.</p></section>

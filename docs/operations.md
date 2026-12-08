@@ -22,7 +22,7 @@ flowchart TD
 
 Run the API behind an HTTPS proxy. It binds to loopback by default and requires
 a PostgreSQL DSN and an HTTP principal file. The optional Dashboard uses OAuth
-and server-side workspace grants. Keep database credentials, principal
+and server-side namespace grants. Keep database credentials, principal
 configuration and OAuth secrets on the operator side of the deployment.
 
 PostgreSQL is the durable state. It holds imported Git text, search indexes,
@@ -33,7 +33,7 @@ initialization and migrations run as trusted operator actions.
 
 For backup and recovery, the data to protect is PostgreSQL plus the separately
 managed configuration needed to reconnect and restore grants. A restore drill
-can use an isolated database to check the schema, workspace pointers, a known
+can use an isolated database to check the schema, namespace corpus pointers, a known
 citation and the corresponding task and context revisions before exposing
 traffic. The public repository supplies an isolated quick start and test
 fixtures. A deployment's backup schedule, recovery objectives and availability
@@ -48,7 +48,7 @@ targets are operator decisions.
 | `GET /readyz` | A bounded worker can reach PostgreSQL and the connection reports it is on a writer. Database failures and worker pressure surface as HTTP 503 on this probe. |
 | Request ID | Correlates HTTP responses with optional request events. |
 | Search phase times | With `KS_HTTP_OBSERVABILITY=1`, the service can emit best-effort journal events with worker wait, phase timings and outcomes. Search event fields summarize the request without logging the raw query. |
-| Golden scenario | A synthetic request exercises task state, a pinned FTS search, citation verification and the workspace boundary. |
+| Golden scenario | A synthetic request exercises task state, a pinned FTS search, citation verification and the namespace boundary. |
 
 For a runtime drill, compare liveness with readiness, then verify writer
 selection and database connectivity. If readiness is healthy but search is
