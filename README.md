@@ -53,7 +53,7 @@ flowchart LR
 | What would you like to do? | Guide |
 | --- | --- |
 | Run the task workflow on a disposable database | [Task quick start for v0.1.3](https://github.com/glebvmx/ctx/blob/v0.1.3/README.md#task-workflow-quick-start) |
-| Recover a workspace and verify a citation | [Architecture, tasks and retrieval](docs/architecture.md) |
+| Recover project state and verify a citation | [Architecture, tasks and retrieval](docs/architecture.md) |
 | Inspect stored evidence and its query plan | [PostgreSQL schema, indexes and EXPLAIN](docs/postgresql.md) |
 | Configure the API and read-only Web Dashboard | [Data and access](https://github.com/glebvmx/ctx/blob/v0.1.3/README.md#data-and-access) · [GitHub and GitLab sign-in](https://github.com/glebvmx/ctx/blob/v0.1.3/README.md#web-dashboard) |
 | Check readiness or restore a deployment | [Infrastructure and operations](docs/operations.md) |

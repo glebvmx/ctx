@@ -8,22 +8,22 @@ and operational state in PostgreSQL.
 
 | Tables | Purpose |
 | --- | --- |
-| `corpora`, `workspaces`, `workspace_pointer` | Corpus manifests and status, workspace identities, and current and previous corpus pointers |
+| `corpora`, `workspaces`, `workspace_pointer` | Corpus manifests and status, namespace identities, and current and previous corpus pointers |
 | `blobs` | Full source text for each corpus, repository, commit and path |
 | `chunks` | Searchable line ranges, optional symbols, parser names and content hashes |
 | `workspace_tasks`, `task_events`, `task_milestones` | Task and milestone state, versioned changes and events |
-| `operational_context_current`, `operational_context_revision` | Current context and revision history per workspace and environment |
+| `operational_context_current`, `operational_context_revision` | Current context and revision history per namespace and environment |
 
 The keys cover identity and exact reads. For example, a chunk's primary key
 contains the corpus, repository, commit, path and line range. Task events use a
-composite primary key on workspace, task and version.
+composite primary key on namespace, task and version.
 
 | Index | Definition | What it supports |
 | --- | --- | --- |
 | `chunks_fts_gin` | GIN on `body_tsv` | Full-text matching with `@@` |
 | `chunks_symbol_idx` | B-tree on `(corpus_id, symbol)` | Exact symbol search |
 | `chunks_path_idx` | B-tree on `(corpus_id, path)` | Exact path search |
-| `corpora_one_active_per_workspace` | Unique B-tree on `workspace_id` where status is `active` | At most one active corpus per workspace after workspace migration |
+| `corpora_one_active_per_workspace` | Unique B-tree on `workspace_id` where status is `active` | At most one active corpus per namespace after the schema migration |
 
 `body_tsv` is generated and stored from
 `to_tsvector('simple', coalesce(body, ''))`. Search scopes each query to a

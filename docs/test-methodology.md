@@ -14,10 +14,10 @@ tag, commit SHA, Actions run and attempt.
 | Check | Evidence |
 | --- | --- |
 | Retrieval | Full-text and exact search, valid line ranges, stable corpus pins, source identity and content hashes |
-| Workspace access | Access with the assigned principal, rejection of wrong-workspace corpus reads and scoped task and context operations |
+| Namespace access | Access with the assigned principal, rejection of corpus reads across namespaces and scoped task and context operations |
 | Task and context state | Expected versions, dependencies, lifecycle transitions, revision history and evidence links |
 | Dashboard and OAuth | Read-only task views, scoped access, GitLab compatibility and GitHub callbacks via a mocked provider |
-| Engineering showcase | A fresh client finds the expected source in the selected workspace, reconstructs the blocker and finds the independent task. A second workspace sees its own policy and gets HTTP 403 when it requests the other corpus |
+| Engineering showcase | A fresh client finds the expected source in the selected namespace, reconstructs the blocker and finds the independent task. A second namespace sees its own policy and gets HTTP 403 when it requests the other corpus |
 | Dependencies | pip-audit queries PyPI's advisory data for installed third-party packages and reports findings or an unavailable scan |
 
 The scenario asserts source identity, content hash, grant behavior and task
