@@ -1,0 +1,15 @@
+<p class="eyebrow">Recorded run · {run}</p><h1>Engineering Memory in Action</h1>
+<p class="lead">A new agent session asks why automatic retry is blocked and which work can continue.</p>
+<p><a class="button" href="#task">Open task</a></p>
+<section id="task"><h2>{title}</h2><p>{status} · <code>{task_id}</code></p>
+<h3>What the task card says</h3><p>{description}</p>
+<h3>What CTX recovered</h3><p>{blocker} <a href="#source">Read the engineering record</a>.</p>
+<p>The record confirms the retry delay is already enforced. <strong>{release}</strong>
+depends on this task and <strong>{gate}</strong>. The next available task is
+<strong>{next_task}</strong>.</p></section>
+<section id="source"><h2>Engineering record</h2><p>Namespace <code>{namespace}</code></p>
+<pre>{source_text}</pre><p><a href="{source_url}">Open the synthetic source at {tag} ↗</a></p>
+<details><summary>Citation and content hash</summary><p><code>{citation}</code></p>
+<p><code>{digest}</code></p></details>
+<p>The other namespace found its own retry policy. A request for this corpus using that
+namespace's credential returned HTTP {http}.</p></section>

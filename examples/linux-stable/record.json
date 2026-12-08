@@ -1,0 +1,53 @@
+{
+  "provider": "OpenRouter",
+  "model": "google/gemini-3.8-flash",
+  "usage": {
+    "prompt_tokens": 6595,
+    "completion_tokens": 93,
+    "cost": 0.005295
+  },
+  "recorded_at": "2026-12-08T09:19:40+00:00",
+  "question": "When disconnecting an NBD device with multiple connections, which command does Linux send and on which connections?",
+  "query": "nbd_disconnect send_disconnects NBD_CMD_DISC",
+  "commit": "7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e",
+  "answer": {
+    "answer_en": "When disconnecting, Linux sends the NBD_CMD_DISC command across all configured connections.",
+    "answer_ru": "При отключении Linux отправляет команду NBD_CMD_DISC по всем настроенным соединениям.",
+    "source": 1,
+    "first_line": 1333,
+    "last_line": 1346
+  },
+  "evidence": [
+    {
+      "path": "drivers/block/nbd.c",
+      "start": 1281,
+      "end": 1360,
+      "sha256": "b56647c9b63e76c9738bd1038710955a50d022b2c1165801085895690c59fbfc"
+    },
+    {
+      "path": "include/uapi/linux/nbd.h",
+      "start": 1,
+      "end": 80,
+      "sha256": "909ca2ddabe4f9cb83a4542281d531ff9441d5797eb4841fd2f994911df8d486"
+    },
+    {
+      "path": "drivers/block/nbd.c",
+      "start": 161,
+      "end": 240,
+      "sha256": "383e3cfdf9f07ea8e5c9742133288c50543c5159e148ebe79aed2eeda5d54e0b"
+    },
+    {
+      "path": "drivers/block/nbd.c",
+      "start": 1521,
+      "end": 1600,
+      "sha256": "b41ff16e43702398979ad893288c440c5bd4fc9a536ddd4d033b374c70d910e7"
+    },
+    {
+      "path": "drivers/block/nbd.c",
+      "start": 81,
+      "end": 160,
+      "sha256": "95bd84a6eb1020ec2d612a7194cb6f637865e91c1ad45da03fe491d0766ea8c8"
+    }
+  ],
+  "ctx_version": "0.1.2"
+}
