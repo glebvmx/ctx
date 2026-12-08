@@ -1,5 +1,7 @@
 # Infrastructure and operations
 
+[Русский](ru/operations.md)
+
 CTX has two independently operated surfaces. A self-hosted installation runs a
 Python API and PostgreSQL. The public showcase is a static replay on GitHub
 Pages. The showcase reads its published evidence at build time and serves

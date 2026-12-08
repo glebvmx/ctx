@@ -1,5 +1,7 @@
 # CTX architecture
 
+[Русский](ru/architecture.md)
+
 This guide describes the public v0.1.2 implementation. CTX is a Python service
 with a FastAPI HTTP API, a CLI, a read-only Web Dashboard and a PostgreSQL
 database. An agent can recover a project's tasks and operational context and

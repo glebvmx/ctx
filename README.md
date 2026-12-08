@@ -20,7 +20,22 @@ Today, CTX is actively used in its author's own engineering workflows, including
 
 > When disconnecting, Linux sends the NBD_CMD_DISC command across all configured connections.
 
-Gemini 3.8 Flash generated this answer from five passages retrieved by CTX from Linux 6.12.113. Follow the citation to see the command assignment and the send loop. [Read the cited lines](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346) · [Inspect the recording](examples/linux-stable/record.json) · [Repeat the retrieval locally](examples/linux-stable/README.md)
+The driver sets the command type at line 1335, loops over the connections at line 1341 and calls `sock_xmit` at line 1346. Gemini 3.8 Flash answered from five passages that CTX 0.1.2 retrieved from Linux 6.12.113. Release v0.1.3 includes the recording and replay script. [Read the cited lines](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346) · [Inspect the recording](examples/linux-stable/record.json) · [Walk through retrieval and generation](examples/linux-stable/README.md)
+
+## Install CTX and verify the Linux citation
+
+The commands below use the published v0.1.3 tag. If you already have a release checkout containing this example, start with the `python3 -m venv` line in its root. You need Python 3.10+, Git, Bash, Docker and access to GitHub, PyPI and Docker Hub. [Release list](https://github.com/glebvmx/ctx/releases)
+
+```sh
+git clone --branch v0.1.3 --single-branch https://github.com/glebvmx/ctx.git &&
+  cd ctx &&
+  python3 -m venv .venv &&
+  . .venv/bin/activate &&
+  python -m pip install . &&
+  bash examples/linux-stable/replay.sh
+```
+
+The replay starts a disposable PostgreSQL database, checks the passages against the pinned Linux commit and prints both recorded answers and the verified citation. Only generating a new answer requires a model API key.
 
 ## Architecture and operations
 
@@ -33,16 +48,17 @@ flowchart LR
     Import --> PG
 ```
 
-| Question | Guide |
+| What would you like to do? | Guide |
 | --- | --- |
-| How does an agent recover state and verify a citation? | [Workspaces, tasks and retrieval](docs/architecture.md) |
-| How does PostgreSQL select evidence? | [Schema, indexes and a query you can EXPLAIN](docs/postgresql.md) |
-| How do I operate and recover a deployment? | [Readiness, recovery and a release incident](docs/operations.md) |
+| Run the task workflow on a disposable database | [Task quick start for v0.1.3](https://github.com/glebvmx/ctx/blob/v0.1.3/README.md#task-workflow-quick-start) |
+| Recover a workspace and verify a citation | [Architecture, tasks and retrieval](docs/architecture.md) |
+| Inspect stored evidence and its query plan | [PostgreSQL schema, indexes and EXPLAIN](docs/postgresql.md) |
+| Configure the API and read-only Web Dashboard | [Data and access](https://github.com/glebvmx/ctx/blob/v0.1.3/README.md#data-and-access) · [GitHub and GitLab sign-in](https://github.com/glebvmx/ctx/blob/v0.1.3/README.md#web-dashboard) |
+| Check readiness or restore a deployment | [Infrastructure and operations](docs/operations.md) |
+| Trace a release and reproduce its checks | [Release pipeline](docs/ci.md) · [Test methodology](docs/test-methodology.md) · [Test commands](https://github.com/glebvmx/ctx/blob/v0.1.3/README.md#tests) |
 
 ## Releases and contributions
 
-Choose a [tagged release](https://github.com/glebvmx/ctx/releases/latest) for the application. The Linux walkthrough in this branch uses the v0.1.2 engine. Its recording and verification script were added after that tag. The [v0.1.2 quick start](https://glebvmx.github.io/ctx/docs/) exercises the original task workflow.
+Each protected release tag publishes a filtered source snapshot. GitHub Actions tests its public SHA. The quality dashboard links each attempt to its run. [Tagged releases](https://github.com/glebvmx/ctx/releases/latest) · [Release quality](https://glebvmx.github.io/ctx/quality/)
 
-Each protected release tag publishes a filtered source snapshot. GitHub Actions tests its public SHA. The [quality dashboard](https://glebvmx.github.io/ctx/quality/) links each attempt to its run. [Release pipeline](docs/ci.md) · [Test methodology](docs/test-methodology.md)
-
-Report a reproducible issue or propose a change through the [contribution guide](CONTRIBUTING.md). For a security issue, use [private reporting](SECURITY.md). CTX is distributed under [Apache-2.0](LICENSE).
+For a reproducible issue or a proposed change, include the affected tag and a synthetic example. Use private reporting for security issues. [Contribution guide](CONTRIBUTING.md) · [Private reporting](SECURITY.md) · [Apache-2.0 license](LICENSE)

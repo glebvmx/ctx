@@ -1,14 +1,16 @@
-# Linux stable · recorded RAG answer
+# Which connections receive the Linux NBD disconnect command?
 
-What happens when a Linux Network Block Device (NBD) with multiple connections disconnects? This example retrieves passages from the Linux 6.12.113 driver and protocol header, gives them to a language model, and links the answer to the exact lines the model cited. Open [the recording](record.json) to inspect the English and Russian answers, provider model, CTX version, time, passage ranges and SHA-256 hashes.
+**English** · [Русский](README.ru.md)
 
-**По-русски.** Вопрос один: какую команду драйвер отправляет при отключении сетевого блочного устройства и по каким соединениям? CTX извлекает фрагменты двух файлов на закреплённом коммите Linux stable. Модель получает пронумерованные строки и возвращает ответ со ссылкой. Для просмотра и повторной проверки ключ не нужен.
+A Network Block Device (NBD) can have several connections to its server. In Linux 6.12.113, line 1335 of `drivers/block/nbd.c` sets the request type to `NBD_CMD_DISC`. The loop starting at line 1341 goes through every configured connection and calls `sock_xmit` at line 1346. [Read the cited Linux source](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346)
 
-**Gemini 3.8 Flash** answered “When disconnecting, Linux sends the NBD_CMD_DISC command across all configured connections.” The driver sets the request type at line 1335 and sends it inside the loop at line 1346. [Check the source lines](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346)
+> When disconnecting, Linux sends the NBD_CMD_DISC command across all configured connections.
+
+OpenRouter returned this answer from `google/gemini-3.8-flash` on 8 December 2026. CTX 0.1.2 retrieved five passages from `drivers/block/nbd.c` and `include/uapi/linux/nbd.h` at commit `7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e`. The model cited lines 1333–1346 of the first passage. The recording contains the English and Russian answers, the query, the model ID, the timestamp and a SHA-256 digest for each passage. Release v0.1.3 includes the recording and replay script. [Inspect the recording](record.json) · [Get v0.1.3](https://github.com/glebvmx/ctx/releases/tag/v0.1.3)
 
 ## Verify the recording
 
-Use a CTX release checkout containing this example, Git, Python 3.10+, Bash, Docker and access to GitHub, PyPI and Docker Hub. The script uses the same PostgreSQL import, full-text search and fragment reads as the public CTX package. Only the two allowlisted source files are indexed. Git fetches the pinned commit and trees with a blob filter.
+From the root of the v0.1.3 checkout, run the commands below. You need Python 3.10+, Git, Bash, Docker and access to GitHub, PyPI and Docker Hub. Verification runs locally without a model API key.
 
 ```sh
 python3 -m venv .venv &&
@@ -17,16 +19,19 @@ python3 -m venv .venv &&
   bash examples/linux-stable/replay.sh
 ```
 
-The answer and citation URL are printed after verification. CTX runs the recorded lexical query over both files, checks each returned passage against its pinned Git blob and reproduces the ordered evidence hashes. It checks that the cited lines contain the request command, connection loop and send call. The bundled replay also checks the fingerprint of the reviewed bilingual answer and its model metadata.
+The script starts a disposable PostgreSQL database, fetches the pinned Git commit with a blob filter, and imports just the two source files. It repeats the full-text query `nbd_disconnect send_disconnects NBD_CMD_DISC`, reads each result from CTX and checks its text against Git. It matches the ordered paths, line ranges and hashes against the recording, checks the command, loop and send call in the cited range, and verifies the fingerprint of the bundled recording. On success it prints both answers and the source URL, then stops the database.
+
+For retrieval alone, run `bash examples/linux-stable/replay.sh retrieve`. The output shows the question, instructions and numbered lines that the model receives. Each mode accepts `--source /path/to/linux` to reuse a local Git repository containing the pinned commit and blobs.
 
 ## Generate another answer
 
-Store your OpenRouter key in a private file outside the checkout. The command starts a fresh demonstration database and sends the question, instructions and retrieved public source passages to OpenRouter. CTX checks the command and connection scope returned in structured fields. Use the source link to review how the model expressed those facts in each language. The optional model argument accepts an OpenRouter model ID.
+Store your OpenRouter API key in a private file outside the checkout. This command starts a fresh database and sends the question, instructions and retrieved public passages to OpenRouter. Select a new filename for each recording. The optional `--model` takes an OpenRouter model ID.
 
 ```sh
 bash examples/linux-stable/replay.sh record \
   --key-file /path/to/openrouter-key --model google/gemini-3.8-flash \
   --record-file ./local-linux-answer.json
+bash examples/linux-stable/replay.sh verify --record-file ./local-linux-answer.json
 ```
 
-Use a new output filename for each recording. Run `bash examples/linux-stable/replay.sh verify --record-file ./local-linux-answer.json` to verify the retrieved passages, citation and structured fields of your recording. For retrieval alone, pass `retrieve`. Each mode accepts `--source /path/to/linux` to reuse a local Git repository containing the pinned commit. [Upstream Linux stable](https://github.com/gregkh/linux) · [OpenRouter](https://openrouter.ai/docs/quickstart)
+For a new recording the script also checks the model's `command` and `connections` fields against `NBD_CMD_DISC` and `all configured connections`. Follow the printed citation to review the wording of both answers. [OpenRouter documentation](https://openrouter.ai/docs/quickstart) · [CTX quick start](../../README.md)

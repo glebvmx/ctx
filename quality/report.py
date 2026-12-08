@@ -73,6 +73,21 @@ def record(directory, output):
                 result["replay"] = replay(read_json(directory / "replay.json"))
         else:
             result["dependency_scan"] = read_json(status)
+    linux_check = directory / "linux-rag"
+    if linux_check.exists():
+        status = linux_check.read_text().strip()
+        if status not in ("passed", "failed"):
+            raise ValueError("invalid Linux replay status")
+        result["linux_rag"] = status
+        if status == "passed":
+            model_run = read_json(HERE.parent / "examples/linux-stable/record.json")
+            answer = model_run["answer"]
+            passage = model_run["evidence"][answer["source"] - 1]
+            result["linux_replay"] = {
+                "question": model_run["question"], "model": model_run["model"], "recorded_at": model_run["recorded_at"],
+                "en": answer["answer_en"], "ru": answer["answer_ru"], "commit": model_run["commit"],
+                "path": passage["path"], "first": answer["first_line"], "last": answer["last_line"],
+            }
     output.write_bytes(encoded(result))
 
 
@@ -215,126 +230,215 @@ def history(token=None):
     return tags, sorted(records.values(), key=lambda item: (item["run"], item["attempt"]), reverse=True)
 
 
-def html_page(title, main, prefix=""):
+# Only display labels are translated. Release records keep their published values.
+RUSSIAN = {
+    "Quality": "Проверки", "Docs": "Документация", "Engineering Memory": "Инженерная память",
+    "Release quality": "Проверки релиза", "Last attempt": "Последняя попытка",
+    "Last successful run": "Последний успешный запуск", "Latest release checks": "Проверки последнего релиза",
+    "Stage": "Этап", "Test duration (seconds)": "Время тестирования (с)",
+    "Line coverage (%)": "Покрытие строк (%)", "Showcase": "Демонстрационный сценарий",
+    "Linux stable RAG replay": "Проверка RAG на Linux stable", "Dependency scan": "Проверка зависимостей",
+    "Findings": "Найдено проблем", "Suites": "Наборы тестов", "Suite": "Набор",
+    "Run history": "История запусков", "Tests passed": "Пройдено тестов",
+    "Passed": "Пройдено", "Failed": "Провалено", "Skipped": "Пропущено", "Errors": "Ошибки",
+    "success": "успешно", "failure": "сбой", "cancelled": "отменён", "incomplete": "не завершён",
+    "complete": "завершён", "queued": "в очереди", "in_progress": "выполняется",
+    "waiting": "ожидание", "pending": "ожидание", "requested": "запрошен",
+    "action_required": "требуется действие", "neutral": "без оценки", "timed_out": "истекло время",
+    "skipped": "пропущено", "stale": "устарел", "checkout": "получение исходников",
+    "build": "сборка", "database": "подготовка базы", "tests": "тесты", "showcase": "сценарий",
+    "linux-rag": "поиск по Linux stable", "dependency-scan": "проверка зависимостей",
+    "report": "подготовка отчёта", "runner or report": "раннер или подготовка отчёта",
+    "passed": "успешно", "failed": "сбой", "unavailable": "недоступна",
+    "clean": "проверка пройдена", "findings": "найдены проблемы",
+    "other": "Прочие", "Dashboard and OAuth": "Веб-панель и OAuth",
+    "HTTP API": "HTTP API", "Retrieval and sources": "Поиск и источники",
+    "blocked": "заблокирована", "ready": "готова", "No data (N/A)": "Нет данных (N/A)",
+    "No release has been published.": "Пока нет опубликованных релизов.",
+    "No runs recorded.": "Пока нет записанных запусков.",
+    "Enable automatic retries": "Включить автоматические повторные попытки",
+    "The worker does not enforce the retry delay yet.": "Обработчик пока не выдерживает задержку перед повторной попыткой.",
+    "Release acceptance requires the failover rehearsal.": "Для приёмки релиза нужно проверить переключение при отказе.",
+    "Accept the worker release": "Принять релиз обработчика",
+    "Rehearse worker failover": "Проверить переключение обработчика при отказе",
+    "Update the operator runbook": "Обновить инструкцию дежурного",
+    "When disconnecting an NBD device with multiple connections, which command does Linux send and on which connections?":
+        "Какую команду Linux отправляет при отключении сетевого блочного устройства (NBD) с несколькими соединениями "
+        "и по каким соединениям она уходит?",
+}
+
+
+def label(text, lang):
+    if lang == "ru":
+        if re.fullmatch(r"stage[0-9]+", text):
+            return f"Этап {text[5:]}"
+        return RUSSIAN.get(text, text)
+    return text
+
+
+def html_page(title, main, folder, lang):
+    prefix = "../" if folder else "./"
+    site_root = prefix + "../" if lang == "ru" else prefix
+    other = "en" if lang == "ru" else "ru"
+    other_url = site_root + ("ru/" if other == "ru" else "") + (folder + "/" if folder else "")
+    other_label = "English" if other == "en" else "Русский"
     return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} · CTX</title><link rel="stylesheet" href="{prefix}style.css"></head>
+<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{label(title, lang)} · CTX</title><link rel="stylesheet" href="{site_root}style.css">
+<link rel="alternate" hreflang="{other}" href="{other_url}"></head>
 <body><header><nav><a class="brand" href="{prefix}">CTX</a>
-<a href="{prefix}quality/">Quality</a><a href="{prefix}docs/">Docs</a>
+<a href="{other_url}" hreflang="{other}" lang="{other}">{other_label}</a>
+<a href="{prefix}quality/">{label("Quality", lang)}</a><a href="{prefix}docs/">{label("Docs", lang)}</a>
 <a href="{REPO_URL}">GitHub ↗</a></nav></header><main>{main}</main></body></html>"""
 
 
-def value(item, key):
+def value(item, key, lang="en"):
     item = item.get(key)
-    return "N/A" if item is None else escape(str(item))
+    return escape(label("No data (N/A)" if item is None else str(item), lang))
 
 
-def run_link(item, label=None):
-    name = label or f"{item['tag']} · {item['sha'][:7]} · {item['status']}"
+def run_link(item, lang, name=None):
+    name = name or f"{item['tag']} · {item['sha'][:7]} · {label(item['status'], lang)}"
     return f'<a href="{REPO_URL}/actions/runs/{item["run"]}/attempts/{item["attempt"]}">{escape(name)}</a>'
 
 
-def quality(tags, records):
+def quality(tags, records, lang):
+    def t(text):
+        return label(text, lang)
+
+    if not tags:
+        return f"<h1>{t('Release quality')}</h1><p>{t('No release has been published.')}</p>"
     latest = max(tags, key=tag_version)
     current = next((item for item in records if item["tag"] == latest), {})
     success = next((item for item in records if item["status"] == "success"), None)
     tests = current.get("tests") or {}
-    stats = "".join(f"<div><dt>{metric.title()}</dt><dd>{value(tests, metric)}</dd></div>"
+    stats = "".join(f"<div><dt>{t(metric.title())}</dt><dd>{value(tests, metric, lang)}</dd></div>"
                     for metric in METRICS)
     scan = current.get("dependency_scan") or {}
     suites = current.get("suites") or {}
     rows = "".join(
-        f"<tr><th scope='row'>{escape(name)}</th>" +
-        "".join(f"<td>{value(metrics, key)}</td>" for key in METRICS) + "</tr>"
+        f"<tr><th scope='row'>{escape(t(name))}</th>" +
+        "".join(f"<td>{value(metrics, key, lang)}</td>" for key in METRICS) + "</tr>"
         for name, metrics in sorted(suites.items())
     )
-    suite_table = ("<table><thead><tr><th>Suite</th>" +
-                   "".join(f"<th>{key.title()}</th>" for key in METRICS) +
-                   "</tr></thead><tbody>" + rows + "</tbody></table>") if rows else "<p>N/A</p>"
+    suite_table = (f"<table><thead><tr><th>{t('Suite')}</th>" +
+                   "".join(f"<th>{t(key.title())}</th>" for key in METRICS) +
+                   "</tr></thead><tbody>" + rows + "</tbody></table>") if rows else f"<p>{t('No data (N/A)')}</p>"
     max_tests = max((row["tests"].get("passed", 0) for row in records if row.get("tests")), default=0)
     attempts = []
     for item in records:
         passed = (item.get("tests") or {}).get("passed")
-        chart = f"<meter max='{max_tests}' value='{passed}'>{passed}</meter> {passed} passed" if (
-            passed is not None and max_tests) else "N/A"
-        attempts.append(f"<li>{run_link(item)} <span>{chart}</span></li>")
-    return f"""<h1>Release quality</h1>
+        chart = (f"{t('Tests passed')} · <meter max='{max_tests}' value='{passed}'>{passed}</meter> {passed}"
+                 if passed is not None and max_tests else t("No data (N/A)"))
+        attempts.append(f"<li>{run_link(item, lang)} <span>{chart}</span></li>")
+    details = (("Stage", "stage"), ("Test duration (seconds)", "duration"), ("Line coverage (%)", "coverage"),
+               ("Showcase", "showcase"), ("Linux stable RAG replay", "linux_rag"))
+    result = run_link(current, lang, t(current["status"])) if current else t("incomplete")
+    return f"""<h1>{t('Release quality')}</h1>
 <p class="lead"><a href="{REPO_URL}/releases/tag/{latest}">{latest}</a> ·
-<code>{tags[latest][:7]}</code> · {run_link(current, current['status']) if current else 'incomplete'}</p>
-<p>Last attempt · {run_link(records[0]) if records else 'N/A'}<br>
-Last successful run · {run_link(success) if success else 'N/A'}</p>
+<code>{tags[latest][:7]}</code> · {result}</p>
+<p>{t('Last attempt')} · {run_link(records[0], lang) if records else t('No data (N/A)')}<br>
+{t('Last successful run')} · {run_link(success, lang) if success else t('No data (N/A)')}</p>
 <dl class="metrics">{stats}</dl>
-<section><h2>Latest release checks</h2><dl>
-<dt>Stage</dt><dd>{value(current, 'stage')}</dd>
-<dt>Test duration (seconds)</dt><dd>{value(current, 'duration')}</dd>
-<dt>Line coverage (%)</dt><dd>{value(current, 'coverage')}</dd>
-<dt>Showcase</dt><dd>{value(current, 'showcase')}</dd>
-<dt>Dependency scan</dt><dd>{value(scan, 'tool')} · {value(scan, 'status')} ·
-{value(scan, 'findings')} findings · {value(scan, 'time')}</dd></dl></section>
-<section><h2>Suites</h2>{suite_table}</section><section><h2>Run history</h2>
-<ul class="history">{''.join(attempts)}</ul></section>"""
+<section><h2>{t('Latest release checks')}</h2><dl>
+{''.join(f"<dt>{t(title)}</dt><dd>{value(current, key, lang)}</dd>" for title, key in details)}
+<dt>{t('Dependency scan')}</dt><dd>{value(scan, 'tool', lang)} · {value(scan, 'status', lang)} ·
+{t('Findings')} · {value(scan, 'findings', lang)} · {value(scan, 'time', lang)}</dd></dl></section>
+<section><h2>{t('Suites')}</h2>{suite_table}</section><section><h2>{t('Run history')}</h2>
+<ul class="history">{''.join(attempts) or '<li>' + t('No runs recorded.') + '</li>'}</ul></section>"""
 
 
-def showcase(records):
-    item = next((item for item in records if item.get("replay")), None)
+def recorded_field(item, key, lang):
+    # Source-language text from an unfamiliar recording is shown as a quotation.
+    text = item.get(key)
+    if lang == "ru" and text and text not in RUSSIAN:
+        return f'Оригинал (англ.) · <span lang="en">{escape(text)}</span>'
+    return value(item, key, lang)
+
+
+def showcase(records, lang):
+    verified = next((row for row in records if row.get("linux_rag") == "passed" and row.get("linux_replay")), None)
+    if verified:
+        replay = verified["linux_replay"]
+        if not re.fullmatch(r"[0-9a-f]{40}", replay["commit"]) or replay["path"] != "drivers/block/nbd.c":
+            raise ValueError("invalid upstream citation")
+        source = (f"https://github.com/gregkh/linux/blob/{replay['commit']}/{replay['path']}"
+                  f"#L{int(replay['first'])}-L{int(replay['last'])}")
+        record_url = f"{REPO_URL}/blob/{verified['tag']}/examples/linux-stable/record.json"
+        template = "linux.ru.html" if lang == "ru" else "linux.html"
+        return (HERE / template).read_text(encoding="utf-8").format(
+            tag=run_link(verified, lang, verified["tag"]), question=recorded_field(replay, "question", lang),
+            answer=escape(replay[lang]), source=source, record_url=record_url, model=value(replay, "model"),
+            recorded_at=value(replay, "recorded_at"),
+            run=run_link(verified, lang, "Проверка в CI" if lang == "ru" else "Verification run"))
+    item = next((row for row in records if row.get("replay")), None)
     if not item:
+        if lang == "ru":
+            return "<h1>Инженерная память в работе</h1><p>Запись демонстрационного прогона пока недоступна.</p>"
         return "<h1>Engineering Memory in Action</h1><p>A recorded showcase is pending.</p>"
     data = item["replay"]
-    task, gate, release, next_task, source = (data[key] for key in ("task", "gate", "release", "next", "source"))
-    tag = item["tag"]
+    source = data["source"]
     path = f"examples/engineering-workflow/{source['path']}"
-    return f"""<p class="eyebrow">Recorded run · {run_link(item, tag)}</p>
-<h1>Engineering Memory in Action</h1>
-<p class="lead">A new agent session asks why automatic retry is blocked and which work can continue.</p>
-<p><a class="button" href="#task">Open task</a></p>
-<section id="task"><h2>{value(task, 'title')}</h2><p>{value(task, 'status')} · <code>{value(task, 'id')}</code></p>
-<h3>What the task card says</h3><p>{value(task, 'description')}</p>
-<h3>What CTX recovered</h3><p>{value(data, 'blocker')} <a href="#source">Read the engineering record</a>.</p>
-<p>The record confirms the retry delay is already enforced. <strong>{value(release, 'title')}</strong>
-depends on this task and <strong>{value(gate, 'title')}</strong>. The next available task is
-<strong>{value(next_task, 'title')}</strong>.</p></section>
-<section id="source"><h2>Engineering record</h2><p>Workspace <code>{value(data, 'workspace')}</code></p>
-<pre>{value(source, 'text')}</pre>
-<p><a href="{REPO_URL}/blob/{tag}/{path}#L1-L3">Open the synthetic source at {tag} ↗</a></p>
-<details><summary>Citation and content hash</summary><p><code>{value(source, 'citation')}</code></p>
-<p><code>{value(source, 'digest')}</code></p></details>
-<p>The other workspace found its own retry policy. A request for this corpus using that
-workspace's credential returned HTTP {data['isolation']['cross_workspace_http']}.</p></section>"""
+    template = "workflow.ru.html" if lang == "ru" else "workflow.html"
+    return (HERE / template).read_text(encoding="utf-8").format(
+        run=run_link(item, lang, item["tag"]), title=recorded_field(data["task"], "title", lang),
+        status=value(data["task"], "status", lang), task_id=value(data["task"], "id"),
+        description=recorded_field(data["task"], "description", lang), blocker=recorded_field(data, "blocker", lang),
+        release=recorded_field(data["release"], "title", lang), gate=recorded_field(data["gate"], "title", lang),
+        next_task=recorded_field(data["next"], "title", lang), workspace=value(data, "workspace"),
+        source_text=value(source, "text"), source_url=f"{REPO_URL}/blob/{item['tag']}/{escape(path)}#L1-L3",
+        tag=item["tag"], citation=value(source, "citation"), digest=value(source, "digest"),
+        http=value(data["isolation"], "cross_workspace_http"))
 
 
-def documentation(tags):
+def documentation(tags, lang):
+    if not tags:
+        return f"<h1>{label('Docs', lang)}</h1><p>{label('No release has been published.', lang)}</p>"
     tag = max(tags, key=tag_version)
-    return f"""<h1>Run CTX</h1><p class="lead">Use a release tag and a disposable local PostgreSQL database.</p>
-<pre>git clone --branch {tag} --single-branch {REPO_URL}.git
-cd ctx
-docker run --rm -d --name ctx-demo-db -e POSTGRES_PASSWORD=ctx-demo -e POSTGRES_DB=ctx_demo -p 127.0.0.1:55432:5432 postgres:16-alpine
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install '.[server]'
-KS_PG_DSN=postgresql://postgres:ctx-demo@127.0.0.1:55432/ctx_demo python examples/engineering-workflow/run.py
-docker stop ctx-demo-db</pre>
-<p>The example prints the blocker, supporting citation, next task and HTTP 403 from the other workspace.</p>
-<section><h2>Self-host</h2><p>Provision PostgreSQL and configure <code>KS_PG_DSN</code> and the
-read/write scopes in <code>KS_HTTP_PRINCIPALS_FILE</code>. Run <code>python -m ks.http_app</code>
-behind an HTTPS reverse proxy. See the <a href="{REPO_URL}/blob/{tag}/README.md">release README</a>
-for storage, migrations, retrieval and testing.</p></section>
-<section><h2>GitHub sign-in</h2><p>Register a GitHub OAuth App with callback
-<code>https://YOUR-CTX-HOST/dashboard/auth/github/callback</code>. Set
-<code>CTX_GITHUB_CLIENT_ID</code> and <code>CTX_GITHUB_CLIENT_SECRET</code> on the CTX backend.
-Set <code>KS_DASHBOARD_CONFIG_FILE</code> to a protected JSON file containing your HTTPS <code>origin</code>,
-a 32-byte hex <code>session_key</code> and <code>github_access</code> mapping numeric GitHub IDs to
-workspace lists. Run the Dashboard in one process. If GitLab is also configured, its grants remain
-separate. GitHub users only receive the Dashboard workspace grants you assign.</p></section>"""
+    release = f"{REPO_URL}/blob/{tag}"
+    version = tag_version(tag)
+    main = f"{REPO_URL}/blob/main"
+    # v0.1.3 shipped the first Russian overview and the Linux example. The separate
+    # Russian walkthrough and engineering guides were added after that immutable tag.
+    reference = main if version < (0, 1, 3) or (lang == "ru" and version == (0, 1, 3)) else release
+    template = "docs-nav.ru.html" if lang == "ru" else "docs-nav.html"
+    if version >= (0, 1, 3):
+        command = f"""<pre>git clone --branch {tag} --single-branch {REPO_URL}.git &amp;&amp;
+  cd ctx &amp;&amp;
+  python3 -m venv .venv &amp;&amp;
+  . .venv/bin/activate &amp;&amp;
+  python -m pip install . &amp;&amp;
+  bash examples/linux-stable/replay.sh</pre>"""
+        if lang == "ru":
+            quickstart = command + f"""<p>Сценарий выводит записанный ответ модели и проверяет ссылку на строки Linux.
+Для запуска нужны Bash, Docker, Git, Python 3.10+ и доступ к GitHub, PyPI и Docker Hub. Ключ модели не требуется.
+<a href="{reference}/examples/linux-stable/README.ru.md">Разобрать пример с Linux</a>.</p>"""
+        else:
+            quickstart = command + f"""<p>The replay prints the recorded answer and verifies the Linux citation.
+It uses Bash, Docker, Git, Python 3.10+ and access to GitHub, PyPI and Docker Hub. Replay needs no model API key.
+<a href="{release}/examples/linux-stable/README.md">Linux example walkthrough</a>.</p>"""
+    else:
+        name = "Инструкция запуска релиза (англ.)" if lang == "ru" else "Run the task workflow"
+        quickstart = f'<p><a href="{release}/README.md#quick-start">{name} · {tag}</a></p>'
+    note = ""
+    if reference == main:
+        note = (f"<p>Инженерные руководства взяты из ветки <code>main</code>. Исходники примера закреплены тегом {tag}.</p>"
+                if lang == "ru" else f"<p>The engineering guides track <code>main</code>. The example uses tag {tag}.</p>")
+    readme = "README.ru.md" if lang == "ru" and version >= (0, 1, 3) else "README.md"
+    return (HERE / template).read_text(encoding="utf-8").format(
+        reference=reference, release_readme=f"{release}/{readme}", quickstart=quickstart, note=note,
+        readme_language=" (англ.)" if lang == "ru" and readme == "README.md" else "")
 
 
 def build(output, tags, records):
-    for folder, title, page in (("", "Engineering Memory", showcase(records)),
-                                ("quality", "Quality", quality(tags, records)),
-                                ("docs", "Docs", documentation(tags))):
-        directory = output / folder
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "index.html").write_text(html_page(title, page, "../" if folder else "./"),
-                                              encoding="utf-8")
+    for lang in ("en", "ru"):
+        base = output if lang == "en" else output / "ru"
+        for folder, title, page in (("", "Engineering Memory", showcase(records, lang)),
+                                    ("quality", "Quality", quality(tags, records, lang)),
+                                    ("docs", "Docs", documentation(tags, lang))):
+            directory = base / folder
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "index.html").write_text(html_page(title, page, folder, lang), encoding="utf-8")
     (output / "style.css").write_bytes((HERE / "style.css").read_bytes())
 
 
