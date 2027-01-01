@@ -30,7 +30,7 @@ The [Linux stable example](../examples/linux-stable/README.md) retrieves driver 
 | `corpora_one_active_per_namespace` | Partial unique index allowing one active corpus per namespace |
 | `namespace_pointer` | Active and previous corpus identifiers |
 
-Keep the [task demo](test-methodology.md) running. Use `docker exec -it ctx-demo-db psql -U postgres -d ctx_demo` to inspect one retrieval step.
+Use the [v0.2.0 task quick start](https://github.com/glebvmx/ctx/blob/v0.2.0/README.md#task-workflow-quick-start). After seeding the database and before stopping it, open `psql` on that database to inspect one retrieval step.
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
