@@ -1,6 +1,6 @@
 # CTX architecture
 
-[Русский](ru/architecture.md)
+
 
 CTX is a Python service
 with a FastAPI HTTP API, a CLI, a read-only Web Dashboard and a PostgreSQL

@@ -1,6 +1,5 @@
 # Which connections receive the Linux NBD disconnect command?
 
-**English** · [Русский](README.ru.md)
 
 A Network Block Device (NBD) can have several connections to its server. In Linux 6.12.113, line 1335 of `drivers/block/nbd.c` sets the request type to `NBD_CMD_DISC`. The loop starting at line 1341 goes through every configured connection and calls `sock_xmit` at line 1346. [Read the cited Linux source](https://github.com/gregkh/linux/blob/7fdb7c1824a1f9979d648d7ae28ac446bcee9c6e/drivers/block/nbd.c#L1333-L1346)
 

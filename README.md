@@ -1,6 +1,5 @@
 # CTX — Persistent Context Infrastructure for AI Agents
 
-**English** · [Русский](README.ru.md)
 
 CTX gives a new agent session access to project tasks, decisions and their sources. You host the API and PostgreSQL. Each search result points to lines in a specific Git commit.
 
