@@ -1,5 +1,3 @@
-# Как сообщить об уязвимости
+# Documentation
 
-[English](SECURITY.md) · **Русский**
-
-Отправьте сопровождающим закрытое сообщение через форму GitHub. Укажите тег релиза, затронутый компонент, последствия и минимальный пример на синтетических данных. [Открыть закрытую форму GitHub](https://github.com/glebvmx/ctx/security/advisories/new)
+This historical URL is retained for published reports. See the [current English document](SECURITY.md).

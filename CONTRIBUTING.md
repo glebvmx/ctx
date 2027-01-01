@@ -1,6 +1,5 @@
 # Contributing to CTX
 
-**English** · [Русский](CONTRIBUTING.ru.md)
 
 Open a GitHub issue with the release tag, expected behavior, actual behavior, and a reproduction using synthetic data. For a proposed change, start with an issue and include a patch or link to a branch once the scope is clear. [Open an issue](https://github.com/glebvmx/ctx/issues/new) · [Report a security issue privately](SECURITY.md)
 

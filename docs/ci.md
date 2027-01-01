@@ -1,6 +1,6 @@
 # CI, release and Pages
 
-[Русский](ru/ci.md)
+
 
 The private GitLab project is the source authority. GitHub carries the
 filtered release snapshots, public verification and static website. The

@@ -1,6 +1,6 @@
 # PostgreSQL storage and indexes
 
-[Русский](ru/postgresql.md)
+
 
 The public quick start uses PostgreSQL 16 and psycopg. It loads synthetic Git
 sources and tasks into a disposable database. CTX stores both source evidence
